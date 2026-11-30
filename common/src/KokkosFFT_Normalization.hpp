@@ -19,6 +19,19 @@
 namespace KokkosFFT {
 namespace Impl {
 
+/// \brief Scales a contiguous array in place. A named functor rather than an
+/// extended lambda: nvcc keeps the host-side state of an extended
+/// __host__ __device__ lambda per translation unit, which breaks when the
+/// enclosing template is instantiated in several translation units.
+template <typename ValueType, typename T>
+struct ScaleContiguous {
+  ValueType* m_data;
+  T m_coef;
+  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i) const {
+    m_data[i] *= m_coef;
+  }
+};
+
 /// \brief Internal function to normalize the input/output view
 /// \tparam ExecutionSpace: The type of Kokkos execution space
 /// \tparam ViewType: The type of input/output view
@@ -41,7 +54,7 @@ void normalize_impl(const ExecutionSpace& exec_space, const ViewType& inout,
         "KokkosFFT::normalize",
         Kokkos::RangePolicy<ExecutionSpace, Kokkos::IndexType<std::size_t>>(
             exec_space, 0, size),
-        KOKKOS_LAMBDA(std::size_t i) { data[i] *= coef; });
+        ScaleContiguous<std::remove_pointer_t<decltype(data)>, T>{data, coef});
   } else {
     Multiply multiply(coef);
     if (inout.span() >= std::size_t(std::numeric_limits<int>::max())) {
