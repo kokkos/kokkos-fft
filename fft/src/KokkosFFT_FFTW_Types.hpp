@@ -94,12 +94,25 @@ struct ScopedFFTWPlan {
                     "ScopedFFTWPlan: unsupported transform kind");
     }
 
-    // Record the alignment of the planning arrays: FFTW plans embed the
-    // SIMD alignment of the arrays they are created on, and the new-array
-    // execute functions require the arrays passed at execution time to be
-    // as aligned (see check_alignment()).
-    m_in_alignment  = in ? alignment_of(in) : 0;
-    m_out_alignment = out ? alignment_of(out) : 0;
+    // Record the alignment of the planning arrays, measured in the units
+    // of the plan's precision (fftwf_alignment_of for float plans,
+    // fftw_alignment_of for double plans, like in check_alignment()):
+    // FFTW plans embed the SIMD alignment of the arrays they are created
+    // on, and the new-array execute functions require the arrays passed
+    // at execution time to be as aligned. A null planning array (a plan
+    // made from null Views, #580) has no alignment to measure and is
+    // recorded as aligned.
+    if constexpr (std::same_as<floating_point_type, float>) {
+      m_in_alignment =
+          in ? fftwf_alignment_of(reinterpret_cast<float*>(in)) : 0;
+      m_out_alignment =
+          out ? fftwf_alignment_of(reinterpret_cast<float*>(out)) : 0;
+    } else {
+      m_in_alignment =
+          in ? fftw_alignment_of(reinterpret_cast<double*>(in)) : 0;
+      m_out_alignment =
+          out ? fftw_alignment_of(reinterpret_cast<double*>(out)) : 0;
+    }
   }
 
   ~ScopedFFTWPlan() noexcept {
@@ -136,7 +149,8 @@ struct ScopedFFTWPlan {
   /// them, and executing on less-aligned arrays is undefined. The
   /// opposite direction is safe: a plan created on misaligned arrays
   /// uses non-SIMD codelets and runs on arrays of any alignment. Only
-  /// the crashing direction is rejected (see PR #572).
+  /// the crashing direction is rejected (see PR #572). Executing on
+  /// null arrays (null Views) is rejected as well.
   ///
   /// \param[in] in The input array of the execution
   /// \param[in] out The output array of the execution
@@ -146,31 +160,38 @@ struct ScopedFFTWPlan {
   }
 
  private:
-  /// \brief fftw_alignment_of of an array, in the units of the plan's
+  /// \brief Check the alignment of one execution array against the
+  /// alignment recorded for the corresponding planning array.
+  ///
+  /// Throw if the plan was created on a SIMD-aligned array but this
+  /// execution array is less aligned, or if this execution array is
+  /// null. The alignment is measured in the units of the plan's
   /// precision: float plans vectorize on floats, so their alignment is
-  /// measured by fftwf_alignment_of, double plans by fftw_alignment_of.
-  /// Both sides of every comparison made by check_alignment_impl() go
-  /// through this same function, so the verdict matches what the plan's
-  /// SIMD codelets assume.
-  static int alignment_of(const void *ptr) {
+  /// measured by fftwf_alignment_of, double plans by fftw_alignment_of
+  /// (a 4-byte-shifted float array is misaligned yet invisible to the
+  /// double-based measure). The recording in the constructor uses the
+  /// same measure.
+  ///
+  /// \param[in] plan_alignment The alignment recorded for the planning
+  /// array; 0 means aligned (also the convention for a null planning
+  /// array, see #580)
+  /// \param[in] ptr The execution array to check
+  /// \param[in] which "input" or "output", for the error message
+  /// \return None; throws std::runtime_error on violation
+  void check_alignment_impl(int plan_alignment, const void *ptr,
+                            const char *which) const {
+    // a null array must be rejected
+    KOKKOSFFT_THROW_IF(ptr == nullptr,
+                       "plans cannot be executed on null Views");
+
+    int exec_alignment = 0;
     if constexpr (std::same_as<floating_point_type, float>) {
-      return fftwf_alignment_of(
+      exec_alignment = fftwf_alignment_of(
           reinterpret_cast<float *>(const_cast<void *>(ptr)));
     } else {
-      return fftw_alignment_of(
+      exec_alignment = fftw_alignment_of(
           reinterpret_cast<double *>(const_cast<void *>(ptr)));
     }
-  }
-
-  static void check_alignment_impl(int plan_alignment, const void *ptr,
-                                  const char *which) {
-    // a null array (plans made from null Views, #580) has no alignment
-    // to check, and fftw_alignment_of(nullptr) would be meaningless
-    if (ptr == nullptr) {
-      return;
-    }
-
-    int exec_alignment = alignment_of(ptr);
     KOKKOSFFT_THROW_IF(
         plan_alignment == 0 && exec_alignment != 0,
         "executing an FFTW plan on a less aligned array than the one used "

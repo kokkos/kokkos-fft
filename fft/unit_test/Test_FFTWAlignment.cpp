@@ -108,6 +108,23 @@ TEST(FFTWAlignment, ShiftedPlanOnSameShiftedViewsDoesNotThrow) {
   EXPECT_NO_THROW(KokkosFFT::execute(plan, xs, y));
 }
 
+TEST(FFTWAlignment, ExecutingOnNullViewsThrows) {
+  const int n = 64;
+  execution_space exec;
+
+  Kokkos::View<double*, execution_space> x("x", n);
+  Kokkos::View<Kokkos::complex<double>*, execution_space> y("y", n / 2 + 1);
+  Kokkos::View<double*, execution_space> x_null(
+      static_cast<double*>(nullptr), n);
+
+  KokkosFFT::Plan plan(exec, x, y, KokkosFFT::Direction::forward,
+                       /*axis=*/0);
+
+  // executing on a null View is rejected; a plan made from null Views
+  // (#580) is created with null arrays but executed on allocated Views
+  EXPECT_THROW(KokkosFFT::execute(plan, x_null, y), std::runtime_error);
+}
+
 TEST(FFTWAlignment, SameAlignedViewsStillWork) {
   // the check must not fire for the normal reuse pattern
   const int n = 64;
