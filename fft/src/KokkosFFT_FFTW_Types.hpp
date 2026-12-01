@@ -202,7 +202,8 @@ struct ScopedFFTWPlan {
         "executing an FFTW plan on a less aligned array than the one used "
         "to create it is not allowed: this plan was created on an aligned " +
             std::string(which) + " array (fftw_alignment_of == 0), but the " +
-            "execution " + which + " array is misaligned (fftw_alignment_of == " +
+            "execution " + which +
+            " array is misaligned (fftw_alignment_of == " +
             std::to_string(exec_alignment) + "). FFTW plans embed the SIMD " +
             "alignment of the planning arrays; reuse a plan only with Views " +
             "at least as aligned as those used to create it");

@@ -35,14 +35,13 @@ TYPED_TEST_SUITE(FFTWAlignmentTyped, precision_types);
 
 TYPED_TEST(FFTWAlignmentTyped, AlignedPlanOnShiftedInputThrows) {
   using value_type = TypeParam;
-  const int n = 64;
+  const int n      = 64;
   execution_space exec;
 
   Kokkos::View<value_type*, execution_space> x("x", n);
   Kokkos::View<value_type*, execution_space> big("big", n + 1);
   auto xs = Kokkos::subview(big, Kokkos::make_pair(1, n + 1));
-  Kokkos::View<Kokkos::complex<value_type>*, execution_space> y("y",
-                                                                n / 2 + 1);
+  Kokkos::View<Kokkos::complex<value_type>*, execution_space> y("y", n / 2 + 1);
 
   KokkosFFT::Plan plan(exec, x, y, KokkosFFT::Direction::forward,
                        /*axis=*/0);
@@ -53,11 +52,10 @@ TYPED_TEST(FFTWAlignmentTyped, AlignedPlanOnShiftedInputThrows) {
 
 TYPED_TEST(FFTWAlignmentTyped, AlignedPlanOnShiftedOutputThrows) {
   using value_type = TypeParam;
-  const int n = 64;
+  const int n      = 64;
   execution_space exec;
 
-  Kokkos::View<Kokkos::complex<value_type>*, execution_space> x("x",
-                                                                n / 2 + 1);
+  Kokkos::View<Kokkos::complex<value_type>*, execution_space> x("x", n / 2 + 1);
   Kokkos::View<value_type*, execution_space> y("y", n);
   Kokkos::View<value_type*, execution_space> big("big", n + 1);
   auto ys = Kokkos::subview(big, Kokkos::make_pair(1, n + 1));
@@ -114,8 +112,8 @@ TEST(FFTWAlignment, ExecutingOnNullViewsThrows) {
 
   Kokkos::View<double*, execution_space> x("x", n);
   Kokkos::View<Kokkos::complex<double>*, execution_space> y("y", n / 2 + 1);
-  Kokkos::View<double*, execution_space> x_null(
-      static_cast<double*>(nullptr), n);
+  Kokkos::View<double*, execution_space> x_null(static_cast<double*>(nullptr),
+                                                n);
 
   KokkosFFT::Plan plan(exec, x, y, KokkosFFT::Direction::forward,
                        /*axis=*/0);
