@@ -24,6 +24,31 @@ static_assert(alignof(fftw_complex) <= alignof(Kokkos::complex<double>));
 namespace KokkosFFT {
 namespace Impl {
 
+/// \brief fftw_alignment_of of an array, in the units of the given
+/// precision: float plans vectorize on floats, so their alignment is
+/// measured by fftwf_alignment_of, double plans by fftw_alignment_of.
+/// Both the plan creation and the execution-time alignment check measure
+/// through this same function, so the verdict matches what the plan's
+/// SIMD codelets assume.
+///
+/// \tparam FloatingPointType float or double, the precision of the plan
+/// \param[in] ptr The array to measure; may not be null
+/// \return The alignment of the array in the units of the given
+/// precision; 0 means aligned
+template <typename FloatingPointType>
+int alignment_of(const void *ptr) {
+  if constexpr (std::same_as<FloatingPointType, float>) {
+    return fftwf_alignment_of(
+        reinterpret_cast<float *>(const_cast<void *>(ptr)));
+  } else {
+    static_assert(std::same_as<FloatingPointType, double>,
+                  "alignment_of: only float and double precisions are "
+                  "supported by FFTW");
+    return fftw_alignment_of(
+        reinterpret_cast<double *>(const_cast<void *>(ptr)));
+  }
+}
+
 /// \brief A class that wraps fftw_plan and fftwf_plan for RAII
 /// \tparam ExecutionSpace The execution space for the FFT plan
 /// \tparam InValueType The value type of the input view
@@ -94,25 +119,12 @@ struct ScopedFFTWPlan {
                     "ScopedFFTWPlan: unsupported transform kind");
     }
 
-    // Record the alignment of the planning arrays, measured in the units
-    // of the plan's precision (fftwf_alignment_of for float plans,
-    // fftw_alignment_of for double plans, like in check_alignment()):
-    // FFTW plans embed the SIMD alignment of the arrays they are created
-    // on, and the new-array execute functions require the arrays passed
-    // at execution time to be as aligned. A null planning array (a plan
-    // made from null Views, #580) has no alignment to measure and is
-    // recorded as aligned.
-    if constexpr (std::same_as<floating_point_type, float>) {
-      m_in_alignment =
-          in ? fftwf_alignment_of(reinterpret_cast<float*>(in)) : 0;
-      m_out_alignment =
-          out ? fftwf_alignment_of(reinterpret_cast<float*>(out)) : 0;
-    } else {
-      m_in_alignment =
-          in ? fftw_alignment_of(reinterpret_cast<double*>(in)) : 0;
-      m_out_alignment =
-          out ? fftw_alignment_of(reinterpret_cast<double*>(out)) : 0;
-    }
+    // Record the alignment of the planning arrays: FFTW plans embed the
+    // SIMD alignment of the arrays they are created on, and the new-array
+    // execute functions require the arrays passed at execution time to be
+    // as aligned (see check_alignment()).
+    m_in_alignment  = in ? alignment_of<floating_point_type>(in) : 0;
+    m_out_alignment = out ? alignment_of<floating_point_type>(out) : 0;
   }
 
   ~ScopedFFTWPlan() noexcept {
@@ -184,14 +196,7 @@ struct ScopedFFTWPlan {
     KOKKOSFFT_THROW_IF(ptr == nullptr,
                        "plans cannot be executed on null Views");
 
-    int exec_alignment = 0;
-    if constexpr (std::same_as<floating_point_type, float>) {
-      exec_alignment = fftwf_alignment_of(
-          reinterpret_cast<float *>(const_cast<void *>(ptr)));
-    } else {
-      exec_alignment = fftw_alignment_of(
-          reinterpret_cast<double *>(const_cast<void *>(ptr)));
-    }
+    int exec_alignment = alignment_of<floating_point_type>(ptr);
     KOKKOSFFT_THROW_IF(
         plan_alignment == 0 && exec_alignment != 0,
         "executing an FFTW plan on a less aligned array than the one used "
