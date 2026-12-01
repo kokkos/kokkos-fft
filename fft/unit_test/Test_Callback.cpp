@@ -33,10 +33,13 @@ struct Params {
 // A __device__ global itself can't be templated, so the callbacks below are
 // function templates, and one concrete global per precision and data type
 // right under each of them just instantiates it. kokkosfftCallbackLoadR/D/C/Z
-// and kokkosfftCallbackStoreR/D/C/Z are backend-agnostic aliases (defined per
-// backend in KokkosFFT_{Cuda,HIP,ROCM}_types.hpp), so this stays portable
-// without naming a vendor type directly. Complex data are Kokkos::complex<T>
-// on every backend.
+// and kokkosfftCallbackStoreR/D/C/Z are backend-agnostic aliases (defined
+// per backend in KokkosFFT_{Cuda,HIP,ROCM}_types.hpp, and in
+// KokkosFFT_Host_types.hpp for the FFTW host backends), so this stays
+// portable without naming a vendor type directly. Complex data are
+// Kokkos::complex<T> on every backend. KOKKOS_IMPL_DEVICE_FUNCTION is a
+// no-op on host builds (Kokkos defines it to nothing there), so the same
+// callbacks are plain functions on Serial/OpenMP/Threads.
 
 // Templated on T (float, double or their complex counterparts) so the
 // zero-padding logic is written once rather than duplicated per precision
@@ -281,6 +284,11 @@ void test_store_callback_1d(const int n, const int original_size) {
   }
   Kokkos::deep_copy(in, in_host);
 
+  // C2R may destroy its input (FFTW does, cuFFT does not), so the reference
+  // below runs on a pristine copy taken before the callback execute.
+  InView1DType in_ref("in_ref", n_in);
+  Kokkos::deep_copy(in_ref, in);
+
   // C2R or C2C plan
   execution_space exec;
   KokkosFFT::Plan plan(exec, in, out, KokkosFFT::Direction::backward,
@@ -296,9 +304,9 @@ void test_store_callback_1d(const int n, const int original_size) {
   // own normalization runs after exec_plan either way, so both plans get
   // normalized identically regardless of the callback.
   OutView1DType out_ref("out_ref", n);
-  KokkosFFT::Plan plan_ref(exec, in, out_ref, KokkosFFT::Direction::backward,
-                           /*axis=*/0);
-  KokkosFFT::execute(plan_ref, in, out_ref);
+  KokkosFFT::Plan plan_ref(exec, in_ref, out_ref,
+                           KokkosFFT::Direction::backward, /*axis=*/0);
+  KokkosFFT::execute(plan_ref, in_ref, out_ref);
   Kokkos::fence();
 
   // Only offset < original_size is a meaningful invariant (see \warning on
