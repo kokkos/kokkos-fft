@@ -27,9 +27,7 @@ template <typename ValueType, typename T>
 struct ScaleContiguous {
   ValueType* m_data;
   T m_coef;
-  KOKKOS_INLINE_FUNCTION void operator()(std::size_t i) const {
-    m_data[i] *= m_coef;
-  }
+  KOKKOS_FUNCTION void operator()(std::size_t i) const { m_data[i] *= m_coef; }
 };
 
 /// \brief Internal function to normalize the input/output view
