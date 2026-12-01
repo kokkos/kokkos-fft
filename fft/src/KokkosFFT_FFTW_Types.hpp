@@ -9,6 +9,7 @@
 #include <fftw3.h>
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Profiling_ScopedRegion.hpp>
+#include "KokkosFFT_Asserts.hpp"
 #include "KokkosFFT_Common_Types.hpp"
 #include "KokkosFFT_Convert_Types.hpp"
 #include "KokkosFFT_Traits.hpp"
@@ -22,6 +23,31 @@ static_assert(alignof(fftw_complex) <= alignof(Kokkos::complex<double>));
 
 namespace KokkosFFT {
 namespace Impl {
+
+/// \brief fftw_alignment_of of an array, in the units of the given
+/// precision: float plans vectorize on floats, so their alignment is
+/// measured by fftwf_alignment_of, double plans by fftw_alignment_of.
+/// Both the plan creation and the execution-time alignment check measure
+/// through this same function, so the verdict matches what the plan's
+/// SIMD codelets assume.
+///
+/// \tparam FloatingPointType float or double, the precision of the plan
+/// \param[in] ptr The array to measure; may not be null
+/// \return The alignment of the array in the units of the given
+/// precision; 0 means aligned
+template <typename FloatingPointType>
+int alignment_of(const void *ptr) {
+  if constexpr (std::same_as<FloatingPointType, float>) {
+    return fftwf_alignment_of(
+        reinterpret_cast<float *>(const_cast<void *>(ptr)));
+  } else {
+    static_assert(std::same_as<FloatingPointType, double>,
+                  "alignment_of: only float and double precisions are "
+                  "supported by FFTW");
+    return fftw_alignment_of(
+        reinterpret_cast<double *>(const_cast<void *>(ptr)));
+  }
+}
 
 /// \brief A class that wraps fftw_plan and fftwf_plan for RAII
 /// \tparam ExecutionSpace The execution space for the FFT plan
@@ -42,6 +68,10 @@ struct ScopedFFTWPlan {
   using plan_type = std::conditional_t<std::same_as<floating_point_type, float>,
                                        fftwf_plan, fftw_plan>;
   plan_type m_plan;
+
+  //! fftw_alignment_of of the arrays used to create this plan, compared
+  //! against the execution arrays by check_alignment()
+  int m_in_alignment = 0, m_out_alignment = 0;
 
  public:
   template <typename InScalarType, typename OutScalarType>
@@ -88,6 +118,13 @@ struct ScopedFFTWPlan {
       static_assert(always_false_v<InValueType, OutValueType>,
                     "ScopedFFTWPlan: unsupported transform kind");
     }
+
+    // Record the alignment of the planning arrays: FFTW plans embed the
+    // SIMD alignment of the arrays they are created on, and the new-array
+    // execute functions require the arrays passed at execution time to be
+    // as aligned (see check_alignment()).
+    m_in_alignment  = in ? alignment_of<floating_point_type>(in) : 0;
+    m_out_alignment = out ? alignment_of<floating_point_type>(out) : 0;
   }
 
   ~ScopedFFTWPlan() noexcept {
@@ -115,7 +152,62 @@ struct ScopedFFTWPlan {
   template <typename WorkViewType>
   void set_work_area(const WorkViewType & /*work*/) const {}
 
+  /// \brief Check the FFTW alignment rule for the arrays about to be
+  /// passed to the new-array execute functions, and throw a clear error
+  /// instead of the undefined behaviour (measured to segfault) FFTW would
+  /// otherwise give.
+  ///
+  /// FFTW plans embed the SIMD alignment of the arrays used to create
+  /// them, and executing on less-aligned arrays is undefined. The
+  /// opposite direction is safe: a plan created on misaligned arrays
+  /// uses non-SIMD codelets and runs on arrays of any alignment. Only
+  /// the crashing direction is rejected (see PR #572). Executing on
+  /// null arrays (null Views) is rejected as well.
+  ///
+  /// \param[in] in The input array of the execution
+  /// \param[in] out The output array of the execution
+  void check_alignment(const void *in, const void *out) const {
+    check_alignment_impl(m_in_alignment, in, "input");
+    check_alignment_impl(m_out_alignment, out, "output");
+  }
+
  private:
+  /// \brief Check the alignment of one execution array against the
+  /// alignment recorded for the corresponding planning array.
+  ///
+  /// Throw if the plan was created on a SIMD-aligned array but this
+  /// execution array is less aligned, or if this execution array is
+  /// null. The alignment is measured in the units of the plan's
+  /// precision: float plans vectorize on floats, so their alignment is
+  /// measured by fftwf_alignment_of, double plans by fftw_alignment_of
+  /// (a 4-byte-shifted float array is misaligned yet invisible to the
+  /// double-based measure). The recording in the constructor uses the
+  /// same measure.
+  ///
+  /// \param[in] plan_alignment The alignment recorded for the planning
+  /// array; 0 means aligned (also the convention for a null planning
+  /// array, see #580)
+  /// \param[in] ptr The execution array to check
+  /// \param[in] which "input" or "output", for the error message
+  /// \return None; throws std::runtime_error on violation
+  void check_alignment_impl(int plan_alignment, const void *ptr,
+                            const char *which) const {
+    // a null array must be rejected
+    KOKKOSFFT_THROW_IF(ptr == nullptr,
+                       "plans cannot be executed on null Views");
+
+    int exec_alignment = alignment_of<floating_point_type>(ptr);
+    KOKKOSFFT_THROW_IF(
+        plan_alignment == 0 && exec_alignment != 0,
+        "executing an FFTW plan on a less aligned array than the one used "
+        "to create it is not allowed: this plan was created on an aligned " +
+            std::string(which) + " array (fftw_alignment_of == 0), but the " +
+            "execution " + which +
+            " array is misaligned (fftw_alignment_of == " +
+            std::to_string(exec_alignment) + "). FFTW plans embed the SIMD " +
+            "alignment of the planning arrays; reuse a plan only with Views " +
+            "at least as aligned as those used to create it");
+  }
   void init_threads([[maybe_unused]] const ExecutionSpace &exec_space) {
 #if defined(KOKKOS_ENABLE_OPENMP) || defined(KOKKOS_ENABLE_THREADS)
     if constexpr (std::same_as<ExecutionSpace,
