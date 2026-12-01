@@ -9,6 +9,11 @@
 #include <algorithm>
 #include <Kokkos_Core.hpp>
 
+// Internal linkage: nvcc keeps the host-side state of an extended
+// __host__ __device__ lambda per translation unit, so these helpers must not
+// be shared (COMDAT-merged) between the test sources of one executable.
+namespace {
+
 template <typename ExecutionSpace, typename AViewType, typename BViewType>
 bool allclose(const ExecutionSpace& exec, const AViewType& a,
               const BViewType& b, double rtol = 1.e-5, double atol = 1.e-8) {
@@ -64,5 +69,7 @@ inline auto distribute_extents(iType n, iType r, iType p) {
   iType start  = r * base_size + std::min(r, remainder);
   return std::pair<iType, iType>{start, length};
 };
+
+}  // namespace
 
 #endif

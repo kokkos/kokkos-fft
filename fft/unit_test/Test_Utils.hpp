@@ -8,6 +8,11 @@
 #include <Kokkos_Core.hpp>
 #include <iomanip>
 
+// Internal linkage: nvcc keeps the host-side state of an extended
+// __host__ __device__ lambda per translation unit, so these helpers must not
+// be shared (COMDAT-merged) between the test sources of one executable.
+namespace {
+
 template <typename ExecutionSpace, typename AViewType, typename BViewType>
 bool allclose(const ExecutionSpace& exec, const AViewType& a,
               const BViewType& b, double rtol = 1.e-5, double atol = 1.e-8) {
@@ -161,5 +166,7 @@ void ifft1(const ExecutionSpace& exec, const ViewType& in,
         out(j) = sum;
       });
 }
+
+}  // namespace
 
 #endif
