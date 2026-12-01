@@ -13,8 +13,9 @@ namespace KokkosFFT {
 namespace Impl {
 
 template <typename ScopedPlanType>
-void exec_plan(const ScopedPlanType& scoped_plan, float* idata,
-               fftwf_complex* odata, KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(const ScopedPlanType& scoped_plan, float* idata,
+                      fftwf_complex* odata,
+                      KokkosFFT::Direction /*direction*/) {
   // FFTW plans embed the SIMD alignment of the planning arrays: make sure
   // the execution arrays do not violate it before executing.
   scoped_plan.check_alignment(idata, odata);
@@ -25,8 +26,8 @@ void exec_plan(const ScopedPlanType& scoped_plan, float* idata,
 }
 
 template <typename ScopedPlanType>
-void exec_plan(const ScopedPlanType& scoped_plan, double* idata,
-               fftw_complex* odata, KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(const ScopedPlanType& scoped_plan, double* idata,
+                      fftw_complex* odata, KokkosFFT::Direction /*direction*/) {
   scoped_plan.check_alignment(idata, odata);
 
   Kokkos::Profiling::ScopedRegion region(
@@ -35,8 +36,8 @@ void exec_plan(const ScopedPlanType& scoped_plan, double* idata,
 }
 
 template <typename ScopedPlanType>
-void exec_plan(const ScopedPlanType& scoped_plan, fftwf_complex* idata,
-               float* odata, KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(const ScopedPlanType& scoped_plan, fftwf_complex* idata,
+                      float* odata, KokkosFFT::Direction /*direction*/) {
   scoped_plan.check_alignment(idata, odata);
 
   Kokkos::Profiling::ScopedRegion region(
@@ -45,8 +46,8 @@ void exec_plan(const ScopedPlanType& scoped_plan, fftwf_complex* idata,
 }
 
 template <typename ScopedPlanType>
-void exec_plan(const ScopedPlanType& scoped_plan, fftw_complex* idata,
-               double* odata, KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(const ScopedPlanType& scoped_plan, fftw_complex* idata,
+                      double* odata, KokkosFFT::Direction /*direction*/) {
   scoped_plan.check_alignment(idata, odata);
 
   Kokkos::Profiling::ScopedRegion region(
@@ -55,8 +56,9 @@ void exec_plan(const ScopedPlanType& scoped_plan, fftw_complex* idata,
 }
 
 template <typename ScopedPlanType>
-void exec_plan(const ScopedPlanType& scoped_plan, fftwf_complex* idata,
-               fftwf_complex* odata, KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(const ScopedPlanType& scoped_plan, fftwf_complex* idata,
+                      fftwf_complex* odata,
+                      KokkosFFT::Direction /*direction*/) {
   scoped_plan.check_alignment(idata, odata);
 
   Kokkos::Profiling::ScopedRegion region(
@@ -65,8 +67,8 @@ void exec_plan(const ScopedPlanType& scoped_plan, fftwf_complex* idata,
 }
 
 template <typename ScopedPlanType>
-void exec_plan(const ScopedPlanType& scoped_plan, fftw_complex* idata,
-               fftw_complex* odata, KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(const ScopedPlanType& scoped_plan, fftw_complex* idata,
+                      fftw_complex* odata, KokkosFFT::Direction /*direction*/) {
   scoped_plan.check_alignment(idata, odata);
 
   Kokkos::Profiling::ScopedRegion region(

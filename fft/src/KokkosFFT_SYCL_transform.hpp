@@ -16,9 +16,12 @@
 
 namespace KokkosFFT {
 namespace Impl {
+/// oneMKL's compute_forward/compute_backward require a mutable descriptor
+/// reference, so plan cannot be const here unlike the other backends.
+
 template <typename PlanType>
-void exec_plan(PlanType& plan, float* idata, std::complex<float>* odata,
-               KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(PlanType& plan, float* idata, std::complex<float>* odata,
+                      KokkosFFT::Direction /*direction*/) {
   Kokkos::Profiling::ScopedRegion region(
       "KokkosFFT::exec_plan[TPL_oneMKLExecR2C]");
   oneapi::mkl::dft::compute_forward(plan.plan(), idata,
@@ -26,8 +29,9 @@ void exec_plan(PlanType& plan, float* idata, std::complex<float>* odata,
 }
 
 template <typename PlanType>
-void exec_plan(PlanType& plan, double* idata, std::complex<double>* odata,
-               KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(PlanType& plan, double* idata,
+                      std::complex<double>* odata,
+                      KokkosFFT::Direction /*direction*/) {
   Kokkos::Profiling::ScopedRegion region(
       "KokkosFFT::exec_plan[TPL_oneMKLExecD2Z]");
   oneapi::mkl::dft::compute_forward(plan.plan(), idata,
@@ -35,8 +39,8 @@ void exec_plan(PlanType& plan, double* idata, std::complex<double>* odata,
 }
 
 template <typename PlanType>
-void exec_plan(PlanType& plan, std::complex<float>* idata, float* odata,
-               KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(PlanType& plan, std::complex<float>* idata, float* odata,
+                      KokkosFFT::Direction /*direction*/) {
   Kokkos::Profiling::ScopedRegion region(
       "KokkosFFT::exec_plan[TPL_oneMKLExecC2R]");
   oneapi::mkl::dft::compute_backward(plan.plan(),
@@ -44,8 +48,8 @@ void exec_plan(PlanType& plan, std::complex<float>* idata, float* odata,
 }
 
 template <typename PlanType>
-void exec_plan(PlanType& plan, std::complex<double>* idata, double* odata,
-               KokkosFFT::Direction /*direction*/) {
+inline void exec_plan(PlanType& plan, std::complex<double>* idata,
+                      double* odata, KokkosFFT::Direction /*direction*/) {
   Kokkos::Profiling::ScopedRegion region(
       "KokkosFFT::exec_plan[TPL_oneMKLExecZ2D]");
   oneapi::mkl::dft::compute_backward(plan.plan(),
@@ -53,8 +57,9 @@ void exec_plan(PlanType& plan, std::complex<double>* idata, double* odata,
 }
 
 template <typename PlanType>
-void exec_plan(PlanType& plan, std::complex<float>* idata,
-               std::complex<float>* odata, KokkosFFT::Direction direction) {
+inline void exec_plan(PlanType& plan, std::complex<float>* idata,
+                      std::complex<float>* odata,
+                      KokkosFFT::Direction direction) {
   Kokkos::Profiling::ScopedRegion region(
       "KokkosFFT::exec_plan[TPL_oneMKLExecC2C]");
   if (direction == KokkosFFT::Direction::forward) {
@@ -65,8 +70,9 @@ void exec_plan(PlanType& plan, std::complex<float>* idata,
 }
 
 template <typename PlanType>
-void exec_plan(PlanType& plan, std::complex<double>* idata,
-               std::complex<double>* odata, KokkosFFT::Direction direction) {
+inline void exec_plan(PlanType& plan, std::complex<double>* idata,
+                      std::complex<double>* odata,
+                      KokkosFFT::Direction direction) {
   Kokkos::Profiling::ScopedRegion region(
       "KokkosFFT::exec_plan[TPL_oneMKLExecZ2Z]");
   if (direction == KokkosFFT::Direction::forward) {
