@@ -116,14 +116,19 @@ void crop_or_pad_impl(const ExecutionSpace& exec_space, const SrcViewType& src,
   auto sub_dst = Kokkos::subview(
       dst, std::make_pair(std::size_t(0), std::get<Is>(extents))...);
   if constexpr (ToScale) {
-    if ((src.span() >= std::size_t(std::numeric_limits<int>::max())) ||
-        (dst.span() >= std::size_t(std::numeric_limits<int>::max()))) {
-      Kokkos::parallel_for("KokkosFFT::crop_or_pad",
-                           get_mdpolicy<std::int64_t>(exec_space, sub_dst),
-                           ScaledCopy(sub_src, sub_dst, coef));
+    // The subviews may be LayoutStride (e.g. for rank 3 or higher): iterate
+    // in the order of the layout of dst, which is written
+    using LayoutType = typename DstViewType::array_layout;
+    constexpr auto int_max =
+        static_cast<std::size_t>(std::numeric_limits<int>::max());
+    if (src.span() >= int_max || dst.span() >= int_max) {
+      Kokkos::parallel_for(
+          "KokkosFFT::crop_or_pad",
+          get_mdpolicy<std::int64_t, LayoutType>(exec_space, sub_dst),
+          ScaledCopy(sub_src, sub_dst, coef));
     } else {
       Kokkos::parallel_for("KokkosFFT::crop_or_pad",
-                           get_mdpolicy<int>(exec_space, sub_dst),
+                           get_mdpolicy<int, LayoutType>(exec_space, sub_dst),
                            ScaledCopy(sub_src, sub_dst, coef));
     }
   } else {

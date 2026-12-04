@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
 #include <array>
+#include <type_traits>
 #include <utility>
 
 #include <gtest/gtest.h>
@@ -103,6 +104,58 @@ void test_get_mdpolicy() {
     ASSERT_EQ(policy.space(), exec);
     ASSERT_EQ(policy.m_lower, ref_lower);
     ASSERT_EQ(policy.m_upper, ref_upper);
+
+    // Giving the layout of the View explicitly is the same as the default
+    auto policy_layout =
+        KokkosFFT::Impl::get_mdpolicy<IndexType, LayoutType>(exec, x);
+    testing::StaticAssertTypeEq<decltype(policy_layout), mdrange_policy_type>();
+
+    // The iteration pattern follows the given layout, while the range is
+    // still that of the View
+    using other_layout_type =
+        std::conditional_t<std::is_same_v<LayoutType, Kokkos::LayoutLeft>,
+                           Kokkos::LayoutRight, Kokkos::LayoutLeft>;
+    static const Kokkos::Iterate other_outer_iteration_pattern =
+        KokkosFFT::Impl::layout_iterate_type_selector<
+            other_layout_type>::outer_iteration_pattern;
+    static const Kokkos::Iterate other_inner_iteration_pattern =
+        KokkosFFT::Impl::layout_iterate_type_selector<
+            other_layout_type>::inner_iteration_pattern;
+    using other_iterate_type =
+        Kokkos::Rank<rank_truncated, other_outer_iteration_pattern,
+                     other_inner_iteration_pattern>;
+    using other_mdrange_policy_type =
+        Kokkos::MDRangePolicy<ExecutionSpace, other_iterate_type,
+                              Kokkos::IndexType<IndexType>>;
+    auto policy_other =
+        KokkosFFT::Impl::get_mdpolicy<IndexType, other_layout_type>(exec, x);
+    testing::StaticAssertTypeEq<decltype(policy_other),
+                                other_mdrange_policy_type>();
+    ASSERT_EQ(policy_other.space(), exec);
+    ASSERT_EQ(policy_other.m_lower, ref_lower);
+    ASSERT_EQ(policy_other.m_upper, ref_upper);
+
+    if constexpr (DIM == 3) {
+      // A subview of a 3D View is LayoutStride: it is iterated in the order
+      // of its parent View
+      auto sub_x =
+          Kokkos::subview(x, std::make_pair(std::size_t(0), x.extent(0) - 1),
+                          std::make_pair(std::size_t(0), x.extent(1) - 1),
+                          std::make_pair(std::size_t(0), x.extent(2) - 1));
+      using sub_layout_type = typename decltype(sub_x)::array_layout;
+      static_assert(std::is_same_v<sub_layout_type, Kokkos::LayoutStride>);
+      auto policy_sub =
+          KokkosFFT::Impl::get_mdpolicy<IndexType, LayoutType>(exec, sub_x);
+      testing::StaticAssertTypeEq<decltype(policy_sub), mdrange_policy_type>();
+
+      point_type ref_sub_upper{};
+      for (std::size_t i = 0; i < rank_truncated; ++i) {
+        ref_sub_upper[i] = sub_x.extent(i);
+      }
+      ASSERT_EQ(policy_sub.space(), exec);
+      ASSERT_EQ(policy_sub.m_lower, ref_lower);
+      ASSERT_EQ(policy_sub.m_upper, ref_sub_upper);
+    }
   }
 }
 
