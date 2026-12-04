@@ -221,8 +221,8 @@ void test_is_transpose_needed() {
 
 /// \brief Helper function to check transpose and its inverse for a given map
 /// \tparam OutViewType The type of the transposed view
-/// \tparam ToScale Whether to scale the transposed values
 /// \tparam BoundsCheck Whether to perform bounds checking on the output view
+/// \tparam ToScale Whether to scale the transposed values
 /// \tparam ScaleType The type of the coefficient
 /// \tparam InViewType The type of the input view
 /// \tparam DIM The rank of the Views
@@ -231,7 +231,7 @@ void test_is_transpose_needed() {
 /// \param[in] out_layout The layout of the transposed view
 /// \param[in] map The map for permutation
 /// \param[in] map_inv The inverse map for permutation
-template <typename OutViewType, bool ToScale, bool BoundsCheck,
+template <typename OutViewType, bool BoundsCheck, bool ToScale,
           typename ScaleType = double, typename InViewType, std::size_t DIM>
 void check_transpose(const InViewType& x,
                      const typename OutViewType::array_layout& out_layout,
@@ -246,7 +246,7 @@ void check_transpose(const InViewType& x,
   OutViewType xt("xt", out_layout), xt_ref("xt_ref", out_layout);
   make_transposed(x, xt_ref, map, expected_coef);
 
-  KokkosFFT::Impl::transpose<ToScale, BoundsCheck>(exec, x, xt, map, coef);
+  KokkosFFT::Impl::transpose<BoundsCheck, ToScale>(exec, x, xt, map, coef);
   exec.fence();
   EXPECT_THAT(xt, KokkosFFT::Testing::allclose(xt_ref, 1.e-5, 1.e-12));
 
@@ -261,7 +261,7 @@ void check_transpose(const InViewType& x,
     Kokkos::deep_copy(x_inv_ref, x);
   }
 
-  KokkosFFT::Impl::transpose<ToScale, BoundsCheck>(exec, xt, x_inv, map_inv,
+  KokkosFFT::Impl::transpose<BoundsCheck, ToScale>(exec, xt, x_inv, map_inv,
                                                    coef);
   exec.fence();
   EXPECT_THAT(x_inv, KokkosFFT::Testing::allclose(x_inv_ref, 1.e-5, 1.e-12));
@@ -294,9 +294,9 @@ void test_transpose_1d() {
     auto [map, map_inv] = KokkosFFT::Impl::get_map_axes(x, axes);
     auto out_extents    = get_out_extents(in_extents, map, bounds_check);
     auto out_layout = KokkosFFT::Impl::create_layout<LayoutType2>(out_extents);
-    check_transpose<ViewLayout2type, false, bounds_check>(x, out_layout, map,
+    check_transpose<ViewLayout2type, bounds_check, false>(x, out_layout, map,
                                                           map_inv);
-    check_transpose<ViewLayout2type, true, bounds_check>(x, out_layout, map,
+    check_transpose<ViewLayout2type, bounds_check, true>(x, out_layout, map,
                                                          map_inv);
   }
 }
@@ -332,9 +332,9 @@ void test_transpose_2d() {
       auto out_extents    = get_out_extents(in_extents, map, bounds_check);
       auto out_layout =
           KokkosFFT::Impl::create_layout<LayoutType2>(out_extents);
-      check_transpose<ViewLayout2type, false, bounds_check>(x, out_layout, map,
+      check_transpose<ViewLayout2type, bounds_check, false>(x, out_layout, map,
                                                             map_inv);
-      check_transpose<ViewLayout2type, true, bounds_check>(x, out_layout, map,
+      check_transpose<ViewLayout2type, bounds_check, true>(x, out_layout, map,
                                                            map_inv);
     }
   }
@@ -373,9 +373,9 @@ void test_transpose_3d() {
         auto out_extents    = get_out_extents(in_extents, map, bounds_check);
         auto out_layout =
             KokkosFFT::Impl::create_layout<LayoutType2>(out_extents);
-        check_transpose<ViewLayout2type, false, bounds_check>(x, out_layout,
+        check_transpose<ViewLayout2type, bounds_check, false>(x, out_layout,
                                                               map, map_inv);
-        check_transpose<ViewLayout2type, true, bounds_check>(x, out_layout, map,
+        check_transpose<ViewLayout2type, bounds_check, true>(x, out_layout, map,
                                                              map_inv);
       }
     }
@@ -412,7 +412,7 @@ void test_transpose_scale_type() {
         auto out_extents    = get_out_extents(in_extents, map, bounds_check);
         auto out_layout =
             KokkosFFT::Impl::create_layout<Kokkos::LayoutLeft>(out_extents);
-        check_transpose<ViewLayout2type, true, bounds_check, ScaleType>(
+        check_transpose<ViewLayout2type, bounds_check, true, ScaleType>(
             x, out_layout, map, map_inv);
       }
     }

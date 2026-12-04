@@ -294,7 +294,7 @@ class Plan {
         }
       }
       if (to_bounds_check) {
-        Impl::transpose<false, true>(m_exec_space, in_padded, in_T, m_map);
+        Impl::transpose<true>(m_exec_space, in_padded, in_T, m_map);
       } else {
         Impl::transpose(m_exec_space, in_padded, in_T, m_map);
       }

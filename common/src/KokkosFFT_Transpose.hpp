@@ -49,14 +49,14 @@ bool is_transpose_needed(const std::array<IndexType, DIM>& map) {
 /// \tparam InViewType The input view type
 /// \tparam OutViewType The output view type
 /// \tparam IndexType The index type used for the map
-/// \tparam ToScale If true, the transposed values are multiplied by a
-/// coefficient (default: false)
 /// \tparam BoundsCheck If true, the indices out of the bounds of the output
 /// view are skipped (default: false)
+/// \tparam ToScale If true, the transposed values are multiplied by a
+/// coefficient (default: false)
 /// \tparam ScaleType The real type of the coefficient (default: the base
 /// floating point type of OutViewType)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType,
-          typename IndexType, bool ToScale = false, bool BoundsCheck = false,
+          typename IndexType, bool BoundsCheck = false, bool ToScale = false,
           typename ScaleType = base_floating_point_type<
               typename OutViewType::non_const_value_type>>
 struct Transpose {
@@ -163,10 +163,10 @@ struct Transpose {
 ///      C (8, 6, 3) and axis = 0 -> C' (6, 3, 8)
 ///      D (5, 7) and axis = -1 -> D' (5, 7)
 ///
-/// \tparam ToScale If true, the transposed values are multiplied by \p coef
-/// (default: false)
 /// \tparam BoundsCheck Perform bounds checking on the output view (default:
 /// false)
+/// \tparam ToScale If true, the transposed values are multiplied by \p coef
+/// (default: false)
 /// \tparam ExecutionSpace Kokkos execution space type
 /// \tparam InViewType The input view type
 /// \tparam OutViewType The output view type
@@ -182,7 +182,7 @@ struct Transpose {
 /// \param[in] coef The coefficient multiplied to the transposed values if
 /// \p ToScale is true, ignored otherwise (default: 1)
 template <
-    bool ToScale = false, bool BoundsCheck = false, typename ExecutionSpace,
+    bool BoundsCheck = false, bool ToScale = false, typename ExecutionSpace,
     typename InViewType, typename OutViewType, typename IndexType,
     typename ScaleType =
         base_floating_point_type<typename OutViewType::non_const_value_type>>
@@ -231,11 +231,11 @@ void transpose(const ExecutionSpace& exec_space, const InViewType& in,
   Kokkos::Array<IndexType, InViewType::rank()> map_array = to_array(map);
   if ((in.span() >= std::size_t(std::numeric_limits<int>::max())) ||
       (out.span() >= std::size_t(std::numeric_limits<int>::max()))) {
-    Transpose<ExecutionSpace, InViewType, OutViewType, int64_t, ToScale,
-              BoundsCheck, ScaleType>(in, out, map_array, coef, exec_space);
+    Transpose<ExecutionSpace, InViewType, OutViewType, int64_t, BoundsCheck,
+              ToScale, ScaleType>(in, out, map_array, coef, exec_space);
   } else {
-    Transpose<ExecutionSpace, InViewType, OutViewType, int, ToScale,
-              BoundsCheck, ScaleType>(in, out, map_array, coef, exec_space);
+    Transpose<ExecutionSpace, InViewType, OutViewType, int, BoundsCheck,
+              ToScale, ScaleType>(in, out, map_array, coef, exec_space);
   }
 }
 

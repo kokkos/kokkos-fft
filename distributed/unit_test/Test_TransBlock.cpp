@@ -128,7 +128,7 @@ void test_trans_block_view2D(std::size_t nprocs) {
   auto sub_gu_0 = Kokkos::subview(gu, Kokkos::ALL, range_gu0_dim1);
   Kokkos::deep_copy(u_0_01, sub_gu_0);
   Kokkos::deep_copy(ref_u_0_01, sub_gu_0);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_0_01, ref_u_0_10, int_map10);
+  KokkosFFT::Impl::transpose<true>(exec, u_0_01, ref_u_0_10, int_map10);
 
   // Topo 1
   Kokkos::pair<std::size_t, std::size_t> range_gu1_dim0(
@@ -136,7 +136,7 @@ void test_trans_block_view2D(std::size_t nprocs) {
   auto sub_gu_1 = Kokkos::subview(gu, range_gu1_dim0, Kokkos::ALL);
   Kokkos::deep_copy(u_1_01, sub_gu_1);
   Kokkos::deep_copy(ref_u_1_01, sub_gu_1);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_1_01, ref_u_1_10, int_map10);
+  KokkosFFT::Impl::transpose<true>(exec, u_1_01, ref_u_1_10, int_map10);
 
   KokkosFFT::Distributed::Impl::TplComm<execution_space> comm(MPI_COMM_WORLD,
                                                               exec);
@@ -346,16 +346,11 @@ void test_trans_block_view3D(std::size_t npx, std::size_t npy) {
       Kokkos::subview(gu, Kokkos::ALL, range_gu0_dim1, range_gu0_dim2);
   Kokkos::deep_copy(u_0_012, sub_gu_0);
   Kokkos::deep_copy(ref_u_0_012, sub_gu_0);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_0_012, ref_u_0_021,
-                                          int_map021);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_0_012, ref_u_0_102,
-                                          int_map102);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_0_012, ref_u_0_120,
-                                          int_map120);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_0_012, ref_u_0_201,
-                                          int_map201);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_0_012, ref_u_0_210,
-                                          int_map210);
+  KokkosFFT::Impl::transpose<true>(exec, u_0_012, ref_u_0_021, int_map021);
+  KokkosFFT::Impl::transpose<true>(exec, u_0_012, ref_u_0_102, int_map102);
+  KokkosFFT::Impl::transpose<true>(exec, u_0_012, ref_u_0_120, int_map120);
+  KokkosFFT::Impl::transpose<true>(exec, u_0_012, ref_u_0_201, int_map201);
+  KokkosFFT::Impl::transpose<true>(exec, u_0_012, ref_u_0_210, int_map210);
 
   // Topo 1
   Kokkos::pair<std::size_t, std::size_t> range_gu1_dim0(
@@ -366,16 +361,11 @@ void test_trans_block_view3D(std::size_t npx, std::size_t npy) {
       Kokkos::subview(gu, range_gu1_dim0, Kokkos::ALL, range_gu1_dim2);
   Kokkos::deep_copy(u_1_012, sub_gu_1);
   Kokkos::deep_copy(ref_u_1_012, sub_gu_1);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_1_012, ref_u_1_021,
-                                          int_map021);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_1_012, ref_u_1_102,
-                                          int_map102);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_1_012, ref_u_1_120,
-                                          int_map120);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_1_012, ref_u_1_201,
-                                          int_map201);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_1_012, ref_u_1_210,
-                                          int_map210);
+  KokkosFFT::Impl::transpose<true>(exec, u_1_012, ref_u_1_021, int_map021);
+  KokkosFFT::Impl::transpose<true>(exec, u_1_012, ref_u_1_102, int_map102);
+  KokkosFFT::Impl::transpose<true>(exec, u_1_012, ref_u_1_120, int_map120);
+  KokkosFFT::Impl::transpose<true>(exec, u_1_012, ref_u_1_201, int_map201);
+  KokkosFFT::Impl::transpose<true>(exec, u_1_012, ref_u_1_210, int_map210);
 
   // Topo 2
   Kokkos::pair<std::size_t, std::size_t> range_gu2_dim0(
@@ -386,16 +376,11 @@ void test_trans_block_view3D(std::size_t npx, std::size_t npy) {
       Kokkos::subview(gu, range_gu2_dim0, range_gu2_dim1, Kokkos::ALL);
   Kokkos::deep_copy(u_2_012, sub_gu_2);
   Kokkos::deep_copy(ref_u_2_012, sub_gu_2);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_2_012, ref_u_2_021,
-                                          int_map021);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_2_012, ref_u_2_102,
-                                          int_map102);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_2_012, ref_u_2_120,
-                                          int_map120);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_2_012, ref_u_2_201,
-                                          int_map201);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_2_012, ref_u_2_210,
-                                          int_map210);
+  KokkosFFT::Impl::transpose<true>(exec, u_2_012, ref_u_2_021, int_map021);
+  KokkosFFT::Impl::transpose<true>(exec, u_2_012, ref_u_2_102, int_map102);
+  KokkosFFT::Impl::transpose<true>(exec, u_2_012, ref_u_2_120, int_map120);
+  KokkosFFT::Impl::transpose<true>(exec, u_2_012, ref_u_2_201, int_map201);
+  KokkosFFT::Impl::transpose<true>(exec, u_2_012, ref_u_2_210, int_map210);
 
   // Topo 3
   Kokkos::pair<std::size_t, std::size_t> range_gu3_dim0(
@@ -406,16 +391,11 @@ void test_trans_block_view3D(std::size_t npx, std::size_t npy) {
       Kokkos::subview(gu, range_gu3_dim0, range_gu3_dim1, Kokkos::ALL);
   Kokkos::deep_copy(u_3_012, sub_gu_3);
   Kokkos::deep_copy(ref_u_3_012, sub_gu_3);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_3_012, ref_u_3_021,
-                                          int_map021);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_3_012, ref_u_3_102,
-                                          int_map102);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_3_012, ref_u_3_120,
-                                          int_map120);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_3_012, ref_u_3_201,
-                                          int_map201);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_3_012, ref_u_3_210,
-                                          int_map210);
+  KokkosFFT::Impl::transpose<true>(exec, u_3_012, ref_u_3_021, int_map021);
+  KokkosFFT::Impl::transpose<true>(exec, u_3_012, ref_u_3_102, int_map102);
+  KokkosFFT::Impl::transpose<true>(exec, u_3_012, ref_u_3_120, int_map120);
+  KokkosFFT::Impl::transpose<true>(exec, u_3_012, ref_u_3_201, int_map201);
+  KokkosFFT::Impl::transpose<true>(exec, u_3_012, ref_u_3_210, int_map210);
 
   // Define cart comm
   std::vector<int> dims;

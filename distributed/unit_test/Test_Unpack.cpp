@@ -151,8 +151,8 @@ void test_unpack_view2D(std::size_t rank, std::size_t nprocs, int order = 0) {
 
   // Make permuted local views with safe_transpose
   execution_space exec;
-  KokkosFFT::Impl::transpose<false, true>(exec, u_t0, u_p_t0_ref, int_map);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_t1, u_p_t1_ref, int_map);
+  KokkosFFT::Impl::transpose<true>(exec, u_t0, u_p_t0_ref, int_map);
+  KokkosFFT::Impl::transpose<true>(exec, u_t1, u_p_t1_ref, int_map);
   exec.fence();
 
   // Apply unpack kernel
@@ -438,9 +438,9 @@ void test_unpack_view3D(std::size_t rank, std::size_t nprocs, int order = 0) {
 
   // Make permuted local views with safe_transpose
   execution_space exec;
-  KokkosFFT::Impl::transpose<false, true>(exec, u_t0, u_p_t0_ref, int_map);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_t1, u_p_t1_ref, int_map);
-  KokkosFFT::Impl::transpose<false, true>(exec, u_t2, u_p_t2_ref, int_map);
+  KokkosFFT::Impl::transpose<true>(exec, u_t0, u_p_t0_ref, int_map);
+  KokkosFFT::Impl::transpose<true>(exec, u_t1, u_p_t1_ref, int_map);
+  KokkosFFT::Impl::transpose<true>(exec, u_t2, u_p_t2_ref, int_map);
   exec.fence();
 
   // Apply pack kernel
