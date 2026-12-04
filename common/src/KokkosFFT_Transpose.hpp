@@ -45,56 +45,35 @@ bool is_transpose_needed(const std::array<IndexType, DIM>& map) {
 /// the FFT plan. After FFT, the input view is transposed back into the original
 /// order.
 ///
-/// \tparam ExecutionSpace The type of Kokkos execution space.
-/// \tparam InViewType The input view type
-/// \tparam OutViewType The output view type
-/// \tparam IndexType The index type used for the map
+/// Only the index type and the flags are given explicitly; the View, map,
+/// coefficient and execution space types are deduced by the constructor, e.g.
+/// Transpose<int, BoundsCheck, ToScale>(in, out, map, coef, exec_space).
+///
+/// \tparam IndexType The index type used for the loops
 /// \tparam BoundsCheck If true, the indices out of the bounds of the output
 /// view are skipped (default: false)
 /// \tparam ToScale If true, the transposed values are multiplied by a
 /// coefficient (default: false)
-/// \tparam ScaleType The real type of the coefficient (default: the base
-/// floating point type of OutViewType)
-template <typename ExecutionSpace, typename InViewType, typename OutViewType,
-          typename IndexType, bool BoundsCheck = false, bool ToScale = false,
-          typename ScaleType = base_floating_point_type<
-              typename OutViewType::non_const_value_type>>
+template <typename IndexType, bool BoundsCheck = false, bool ToScale = false>
 struct Transpose {
  private:
-  using ArrayType      = Kokkos::Array<int, InViewType::rank()>;
-  using out_value_type = typename OutViewType::non_const_value_type;
-
-  static_assert(is_real_v<ScaleType>,
-                "Transpose: ScaleType must be float or double.");
-
- public:
-  /// \brief Constructor for the Transpose functor.
-  ///
-  /// \param[in] in The input Kokkos view to be transposed.
-  /// \param[out] out The output Kokkos view after transpose.
-  /// \param[in] map The indices mapping of transpose
-  /// \param[in] coef The coefficient multiplied to the transposed values if
-  /// ToScale is true, ignored otherwise
-  /// \param[in] exec_space The Kokkos execution space to be used (defaults
-  /// to ExecutionSpace()).
-  Transpose(const InViewType& in, const OutViewType& out, const ArrayType& map,
-            const ScaleType coef,
-            const ExecutionSpace exec_space = ExecutionSpace()) {
-    Kokkos::parallel_for(
-        "KokkosFFT::transpose",
-        KokkosFFT::Impl::get_mdpolicy<IndexType>(exec_space, in),
-        TransposeInternal(in, out, map, coef));
-  }
-
   /// \brief Helper functor to perform the transpose operation
+  /// \tparam InViewType The input view type
+  /// \tparam OutViewType The output view type
+  /// \tparam MapType The type of the map, Kokkos::Array
+  /// \tparam ScaleType The real type of the coefficient
+  template <typename InViewType, typename OutViewType, typename MapType,
+            typename ScaleType>
   struct TransposeInternal {
+    using out_value_type = typename OutViewType::non_const_value_type;
+
     InViewType m_in;
     OutViewType m_out;
-    ArrayType m_map;
+    MapType m_map;
     ScaleType m_coef;
 
     TransposeInternal(const InViewType& in, const OutViewType& out,
-                      const ArrayType& map, const ScaleType coef)
+                      const MapType& map, const ScaleType coef)
         : m_in(in), m_out(out), m_map(map), m_coef(coef) {}
 
     template <typename... IndicesType>
@@ -143,6 +122,41 @@ struct Transpose {
       }
     }
   };
+
+ public:
+  /// \brief Constructor for the Transpose functor, which launches the
+  /// transpose.
+  ///
+  /// \tparam InViewType The input view type
+  /// \tparam OutViewType The output view type
+  /// \tparam MapIndexType The integer type of the map
+  /// \tparam ScaleType The real type of the coefficient
+  /// \tparam ExecutionSpace The type of Kokkos execution space (default: the
+  /// execution space of InViewType)
+  ///
+  /// \param[in] in The input Kokkos view to be transposed.
+  /// \param[out] out The output Kokkos view after transpose.
+  /// \param[in] map The indices mapping of transpose
+  /// \param[in] coef The coefficient multiplied to the transposed values if
+  /// ToScale is true, ignored otherwise
+  /// \param[in] exec_space The Kokkos execution space to be used (defaults
+  /// to ExecutionSpace()).
+  template <typename InViewType, typename OutViewType, typename MapIndexType,
+            typename ScaleType,
+            typename ExecutionSpace = typename InViewType::execution_space>
+  Transpose(const InViewType& in, const OutViewType& out,
+            const Kokkos::Array<MapIndexType, InViewType::rank()>& map,
+            const ScaleType coef,
+            const ExecutionSpace& exec_space = ExecutionSpace()) {
+    static_assert(is_real_v<ScaleType>,
+                  "Transpose: ScaleType must be float or double.");
+    using MapType = Kokkos::Array<MapIndexType, InViewType::rank()>;
+    Kokkos::parallel_for(
+        "KokkosFFT::transpose",
+        KokkosFFT::Impl::get_mdpolicy<IndexType>(exec_space, in),
+        TransposeInternal<InViewType, OutViewType, MapType, ScaleType>(
+            in, out, map, coef));
+  }
 };
 
 /// \brief Make the axis direction to the inner most direction
@@ -231,11 +245,10 @@ void transpose(const ExecutionSpace& exec_space, const InViewType& in,
   Kokkos::Array<IndexType, InViewType::rank()> map_array = to_array(map);
   if ((in.span() >= std::size_t(std::numeric_limits<int>::max())) ||
       (out.span() >= std::size_t(std::numeric_limits<int>::max()))) {
-    Transpose<ExecutionSpace, InViewType, OutViewType, int64_t, BoundsCheck,
-              ToScale, ScaleType>(in, out, map_array, coef, exec_space);
+    Transpose<int64_t, BoundsCheck, ToScale>(in, out, map_array, coef,
+                                             exec_space);
   } else {
-    Transpose<ExecutionSpace, InViewType, OutViewType, int, BoundsCheck,
-              ToScale, ScaleType>(in, out, map_array, coef, exec_space);
+    Transpose<int, BoundsCheck, ToScale>(in, out, map_array, coef, exec_space);
   }
 }
 

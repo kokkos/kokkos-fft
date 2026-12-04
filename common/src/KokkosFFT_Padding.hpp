@@ -12,6 +12,7 @@
 #include <limits>
 #include <utility>
 #include <tuple>
+#include <type_traits>
 #include <Kokkos_Core.hpp>
 #include "KokkosFFT_Asserts.hpp"
 #include "KokkosFFT_CheckConditions.hpp"
@@ -27,9 +28,11 @@ namespace Impl {
 /// \tparam SrcViewType The source view type
 /// \tparam DstViewType The destination view type
 /// \tparam ScaleType The real type of the coefficient
-/// \tparam IndexType The index type used for the loops
-template <typename SrcViewType, typename DstViewType, typename ScaleType,
-          typename IndexType>
+///
+/// All the template arguments are deduced from the constructor arguments,
+/// e.g. ScaledCopy(src, dst, coef). The index type of the loops is the one
+/// of the policy, deduced from the indices.
+template <typename SrcViewType, typename DstViewType, typename ScaleType>
 struct ScaledCopy {
   SrcViewType m_src;
   DstViewType m_dst;
@@ -42,6 +45,7 @@ struct ScaledCopy {
 
   template <typename... IndicesType>
   KOKKOS_INLINE_FUNCTION void operator()(const IndicesType... indices) const {
+    using IndexType = std::common_type_t<IndicesType...>;
     if constexpr (DstViewType::rank() <= 6) {
       m_dst(indices...) =
           static_cast<dst_value_type>(m_src(indices...) * m_coef);
@@ -111,20 +115,15 @@ void crop_or_pad_impl(const ExecutionSpace& exec_space, const SrcViewType& src,
   auto sub_dst = Kokkos::subview(
       dst, std::make_pair(std::size_t(0), std::get<Is>(extents))...);
   if constexpr (ToScale) {
-    using SubSrcViewType = decltype(sub_src);
-    using SubDstViewType = decltype(sub_dst);
     if ((src.span() >= std::size_t(std::numeric_limits<int>::max())) ||
         (dst.span() >= std::size_t(std::numeric_limits<int>::max()))) {
-      Kokkos::parallel_for(
-          "KokkosFFT::crop_or_pad",
-          get_mdpolicy<std::int64_t>(exec_space, sub_dst),
-          ScaledCopy<SubSrcViewType, SubDstViewType, ScaleType, std::int64_t>(
-              sub_src, sub_dst, coef));
+      Kokkos::parallel_for("KokkosFFT::crop_or_pad",
+                           get_mdpolicy<std::int64_t>(exec_space, sub_dst),
+                           ScaledCopy(sub_src, sub_dst, coef));
     } else {
-      Kokkos::parallel_for(
-          "KokkosFFT::crop_or_pad", get_mdpolicy<int>(exec_space, sub_dst),
-          ScaledCopy<SubSrcViewType, SubDstViewType, ScaleType, int>(
-              sub_src, sub_dst, coef));
+      Kokkos::parallel_for("KokkosFFT::crop_or_pad",
+                           get_mdpolicy<int>(exec_space, sub_dst),
+                           ScaledCopy(sub_src, sub_dst, coef));
     }
   } else {
     Kokkos::deep_copy(exec_space, sub_dst, sub_src);
