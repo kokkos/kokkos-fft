@@ -33,10 +33,25 @@ using layout_types =
                      std::pair<Kokkos::LayoutRight, Kokkos::LayoutLeft>,
                      std::pair<Kokkos::LayoutRight, Kokkos::LayoutRight>>;
 
+// Pairs of View value type and coefficient type, including mixed precisions
+using value_scale_types =
+    ::testing::Types<std::pair<float, float>, std::pair<float, double>,
+                     std::pair<double, float>, std::pair<double, double>,
+                     std::pair<Kokkos::complex<float>, float>,
+                     std::pair<Kokkos::complex<float>, double>,
+                     std::pair<Kokkos::complex<double>, float>,
+                     std::pair<Kokkos::complex<double>, double>>;
+
 // Basically the same fixtures, used for labeling tests
 template <typename T>
 struct TestIsTransposeNeeded : public ::testing::Test {
   using value_type = T;
+};
+
+template <typename T>
+struct TestTransposeScaleType : public ::testing::Test {
+  using value_type = typename T::first_type;
+  using scale_type = typename T::second_type;
 };
 
 template <typename T>
@@ -111,13 +126,14 @@ auto get_out_extents(const std::array<IntType, DIM>& extents,
 /// \param[out] xT The output view
 /// \param[in] src_idx The source indices
 /// \param[in] dst_idx The destination indices
+/// \param[in] coef The coefficient multiplied to the transposed values
 template <typename InViewType, typename OutViewType, std::size_t DIM,
           std::size_t... Is>
 void make_transposed_internal(const InViewType& x, const OutViewType& xT,
                               const std::array<std::size_t, DIM>& src_idx,
                               const std::array<std::size_t, DIM>& dst_idx,
-                              std::index_sequence<Is...>) {
-  xT(dst_idx[Is]...) = x(src_idx[Is]...);
+                              double coef, std::index_sequence<Is...>) {
+  xT(dst_idx[Is]...) = x(src_idx[Is]...) * coef;
 }
 
 /// \brief Helper function to create a reference after transpose
@@ -128,9 +144,11 @@ void make_transposed_internal(const InViewType& x, const OutViewType& xT,
 /// \param[in] x The input view
 /// \param[out] xT The output view permuted according to map
 /// \param[in] map The map for permutation
+/// \param[in] coef The coefficient multiplied to the transposed values
+/// (default: 1)
 template <typename InViewType, typename OutViewType, std::size_t DIM>
 void make_transposed(const InViewType& x, const OutViewType& xT,
-                     const KokkosFFT::axis_type<DIM>& map) {
+                     const KokkosFFT::axis_type<DIM>& map, double coef = 1.0) {
   static_assert(InViewType::rank() == DIM && OutViewType::rank() == DIM,
                 "make_transposed: Rank of Views must be equal to Rank of "
                 "transpose axes.");
@@ -166,7 +184,7 @@ void make_transposed(const InViewType& x, const OutViewType& xT,
                     in_bound &= dst.at(i) < h_xT.extent(i);
                   }
                   if (in_bound) {
-                    make_transposed_internal(h_x, h_xT, src, dst,
+                    make_transposed_internal(h_x, h_xT, src, dst, coef,
                                              std::make_index_sequence<DIM>{});
                   }
                 }
@@ -201,10 +219,59 @@ void test_is_transpose_needed() {
   EXPECT_TRUE(KokkosFFT::Impl::is_transpose_needed(map3D_210));
 }
 
+/// \brief Helper function to check transpose and its inverse for a given map
+/// \tparam OutViewType The type of the transposed view
+/// \tparam BoundsCheck Whether to perform bounds checking on the output view
+/// \tparam ToScale Whether to scale the transposed values
+/// \tparam ScaleType The type of the coefficient
+/// \tparam InViewType The type of the input view
+/// \tparam DIM The rank of the Views
+///
+/// \param[in] x The input view
+/// \param[in] out_layout The layout of the transposed view
+/// \param[in] map The map for permutation
+/// \param[in] map_inv The inverse map for permutation
+template <typename OutViewType, bool BoundsCheck, bool ToScale,
+          typename ScaleType = double, typename InViewType, std::size_t DIM>
+void check_transpose(const InViewType& x,
+                     const typename OutViewType::array_layout& out_layout,
+                     const KokkosFFT::axis_type<DIM>& map,
+                     const KokkosFFT::axis_type<DIM>& map_inv) {
+  execution_space exec;
+
+  // coef is passed in any case, but should be applied only if ToScale is true
+  const ScaleType coef       = 2.5;
+  const double expected_coef = ToScale ? static_cast<double>(coef) : 1.0;
+
+  OutViewType xt("xt", out_layout), xt_ref("xt_ref", out_layout);
+  make_transposed(x, xt_ref, map, expected_coef);
+
+  KokkosFFT::Impl::transpose<BoundsCheck, ToScale>(exec, x, xt, map, coef);
+  exec.fence();
+  EXPECT_THAT(xt, KokkosFFT::Testing::allclose(xt_ref, 1.e-5, 1.e-12));
+
+  // Inverse (transpose of transpose is identical to the original)
+  InViewType x_inv("x_inv", x.layout()), x_inv_ref("x_inv_ref", x.layout());
+  if constexpr (BoundsCheck || ToScale) {
+    // With bounds_check, we may discard some of the input data,
+    // so the inverse is not identical to the original.
+    // With scaling, the inverse is scaled twice.
+    make_transposed(xt_ref, x_inv_ref, map_inv, expected_coef);
+  } else {
+    Kokkos::deep_copy(x_inv_ref, x);
+  }
+
+  KokkosFFT::Impl::transpose<BoundsCheck, ToScale>(exec, xt, x_inv, map_inv,
+                                                   coef);
+  exec.fence();
+  EXPECT_THAT(x_inv, KokkosFFT::Testing::allclose(x_inv_ref, 1.e-5, 1.e-12));
+}
+
 // Tests for transpose
 // 1D Transpose
-template <typename LayoutType1, typename LayoutType2, std::size_t DIM>
-void test_transpose_1d(bool bounds_check) {
+template <typename LayoutType1, typename LayoutType2, std::size_t DIM,
+          bool bounds_check>
+void test_transpose_1d() {
   using view_data_type = KokkosFFT::Impl::add_pointer_n_t<double, DIM>;
 
   using ViewLayout1type =
@@ -227,33 +294,17 @@ void test_transpose_1d(bool bounds_check) {
     auto [map, map_inv] = KokkosFFT::Impl::get_map_axes(x, axes);
     auto out_extents    = get_out_extents(in_extents, map, bounds_check);
     auto out_layout = KokkosFFT::Impl::create_layout<LayoutType2>(out_extents);
-    ViewLayout2type xt("xt", out_layout), xt_ref("xt_ref", out_layout);
-    make_transposed(x, xt_ref, map);
-
-    KokkosFFT::Impl::transpose(exec, x, xt, map, bounds_check);
-    exec.fence();
-    EXPECT_THAT(xt, KokkosFFT::Testing::allclose(xt_ref, 1.e-5, 1.e-12));
-
-    // Inverse (transpose of transpose is identical to the original)
-    ViewLayout1type x_inv("x_inv", in_layout),
-        x_inv_ref("x_inv_ref", in_layout);
-    if (bounds_check) {
-      // With bounds_check, we may discard some of the input data,
-      // so the inverse is not identical to the original
-      make_transposed(xt_ref, x_inv_ref, map_inv);
-    } else {
-      Kokkos::deep_copy(x_inv_ref, x);
-    }
-
-    KokkosFFT::Impl::transpose(exec, xt, x_inv, map_inv, bounds_check);
-    exec.fence();
-    EXPECT_THAT(x_inv, KokkosFFT::Testing::allclose(x_inv_ref, 1.e-5, 1.e-12));
+    check_transpose<ViewLayout2type, bounds_check, false>(x, out_layout, map,
+                                                          map_inv);
+    check_transpose<ViewLayout2type, bounds_check, true>(x, out_layout, map,
+                                                         map_inv);
   }
 }
 
 // 2D Transpose
-template <typename LayoutType1, typename LayoutType2, std::size_t DIM>
-void test_transpose_2d(bool bounds_check) {
+template <typename LayoutType1, typename LayoutType2, std::size_t DIM,
+          bool bounds_check>
+void test_transpose_2d() {
   using view_data_type = KokkosFFT::Impl::add_pointer_n_t<double, DIM>;
 
   using ViewLayout1type =
@@ -281,35 +332,18 @@ void test_transpose_2d(bool bounds_check) {
       auto out_extents    = get_out_extents(in_extents, map, bounds_check);
       auto out_layout =
           KokkosFFT::Impl::create_layout<LayoutType2>(out_extents);
-      ViewLayout2type xt("xt", out_layout), xt_ref("xt_ref", out_layout);
-      make_transposed(x, xt_ref, map);
-
-      KokkosFFT::Impl::transpose(exec, x, xt, map, bounds_check);
-      exec.fence();
-      EXPECT_THAT(xt, KokkosFFT::Testing::allclose(xt_ref, 1.e-5, 1.e-12));
-
-      // Inverse (transpose of transpose is identical to the original)
-      ViewLayout1type x_inv("x_inv", in_layout),
-          x_inv_ref("x_inv_ref", in_layout);
-      if (bounds_check) {
-        // With bounds_check, we may discard some of the input data,
-        // so the inverse is not identical to the original
-        make_transposed(xt_ref, x_inv_ref, map_inv);
-      } else {
-        Kokkos::deep_copy(x_inv_ref, x);
-      }
-
-      KokkosFFT::Impl::transpose(exec, xt, x_inv, map_inv, bounds_check);
-      exec.fence();
-      EXPECT_THAT(x_inv,
-                  KokkosFFT::Testing::allclose(x_inv_ref, 1.e-5, 1.e-12));
+      check_transpose<ViewLayout2type, bounds_check, false>(x, out_layout, map,
+                                                            map_inv);
+      check_transpose<ViewLayout2type, bounds_check, true>(x, out_layout, map,
+                                                           map_inv);
     }
   }
 }
 
 // 3D Transpose
-template <typename LayoutType1, typename LayoutType2, std::size_t DIM>
-void test_transpose_3d(bool bounds_check) {
+template <typename LayoutType1, typename LayoutType2, std::size_t DIM,
+          bool bounds_check>
+void test_transpose_3d() {
   using view_data_type = KokkosFFT::Impl::add_pointer_n_t<double, DIM>;
 
   using ViewLayout1type =
@@ -339,28 +373,47 @@ void test_transpose_3d(bool bounds_check) {
         auto out_extents    = get_out_extents(in_extents, map, bounds_check);
         auto out_layout =
             KokkosFFT::Impl::create_layout<LayoutType2>(out_extents);
-        ViewLayout2type xt("xt", out_layout), xt_ref("xt_ref", out_layout);
-        make_transposed(x, xt_ref, map);
+        check_transpose<ViewLayout2type, bounds_check, false>(x, out_layout,
+                                                              map, map_inv);
+        check_transpose<ViewLayout2type, bounds_check, true>(x, out_layout, map,
+                                                             map_inv);
+      }
+    }
+  }
+}
 
-        KokkosFFT::Impl::transpose(exec, x, xt, map, bounds_check);
-        exec.fence();
-        EXPECT_THAT(xt, KokkosFFT::Testing::allclose(xt_ref, 1.e-5, 1.e-12));
+// Scaled transpose with any combination of View precision and coefficient
+// precision, for all the 3D maps (including the identity, which does not
+// transpose)
+template <typename ValueType, typename ScaleType, bool bounds_check>
+void test_transpose_scale_type() {
+  constexpr std::size_t DIM = 3;
+  using ViewLayout1type =
+      Kokkos::View<ValueType***, Kokkos::LayoutRight, execution_space>;
+  using ViewLayout2type =
+      Kokkos::View<ValueType***, Kokkos::LayoutLeft, execution_space>;
 
-        // Inverse (transpose of transpose is identical to the original)
-        ViewLayout1type x_inv("x_inv", in_layout),
-            x_inv_ref("x_inv_ref", in_layout);
-        if (bounds_check) {
-          // With bounds_check, we may discard some of the input data,
-          // so the inverse is not identical to the original
-          make_transposed(xt_ref, x_inv_ref, map_inv);
-        } else {
-          Kokkos::deep_copy(x_inv_ref, x);
-        }
+  auto in_extents = get_extents<int, DIM>();
+  auto in_layout =
+      KokkosFFT::Impl::create_layout<Kokkos::LayoutRight>(in_extents);
+  ViewLayout1type x("x", in_layout);
 
-        KokkosFFT::Impl::transpose(exec, xt, x_inv, map_inv, bounds_check);
-        exec.fence();
-        EXPECT_THAT(x_inv,
-                    KokkosFFT::Testing::allclose(x_inv_ref, 1.e-5, 1.e-12));
+  execution_space exec;
+  Kokkos::Random_XorShift64_Pool<execution_space> random_pool(12345);
+  Kokkos::fill_random(exec, x, random_pool, ValueType(1.0));
+  exec.fence();
+
+  for (int axis0 = 0; axis0 < int(DIM); axis0++) {
+    for (int axis1 = 0; axis1 < int(DIM); axis1++) {
+      for (int axis2 = 0; axis2 < int(DIM); axis2++) {
+        if (axis0 == axis1 || axis0 == axis2 || axis1 == axis2) continue;
+        KokkosFFT::axis_type<DIM> axes{axis0, axis1, axis2};
+        auto [map, map_inv] = KokkosFFT::Impl::get_map_axes(x, axes);
+        auto out_extents    = get_out_extents(in_extents, map, bounds_check);
+        auto out_layout =
+            KokkosFFT::Impl::create_layout<Kokkos::LayoutLeft>(out_extents);
+        check_transpose<ViewLayout2type, bounds_check, true, ScaleType>(
+            x, out_layout, map, map_inv);
       }
     }
   }
@@ -419,6 +472,7 @@ void test_transpose_overlap() {
 
 TYPED_TEST_SUITE(TestIsTransposeNeeded, int_types);
 
+TYPED_TEST_SUITE(TestTransposeScaleType, value_scale_types);
 TYPED_TEST_SUITE(TestTranspose1D, layout_types);
 TYPED_TEST_SUITE(TestTranspose2D, layout_types);
 TYPED_TEST_SUITE(TestTranspose3D, layout_types);
@@ -432,294 +486,294 @@ TYPED_TEST(TestTranspose1D, 1DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 1>(false);
+  test_transpose_1d<layout_type1, layout_type2, 1, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 1DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 1>(true);
+  test_transpose_1d<layout_type1, layout_type2, 1, true>();
 }
 
 TYPED_TEST(TestTranspose1D, 2DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 2>(false);
+  test_transpose_1d<layout_type1, layout_type2, 2, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 2DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 2>(true);
+  test_transpose_1d<layout_type1, layout_type2, 2, true>();
 }
 
 TYPED_TEST(TestTranspose1D, 3DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 3>(false);
+  test_transpose_1d<layout_type1, layout_type2, 3, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 3DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 3>(true);
+  test_transpose_1d<layout_type1, layout_type2, 3, true>();
 }
 
 TYPED_TEST(TestTranspose1D, 4DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 4>(false);
+  test_transpose_1d<layout_type1, layout_type2, 4, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 4DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 4>(true);
+  test_transpose_1d<layout_type1, layout_type2, 4, true>();
 }
 
 TYPED_TEST(TestTranspose1D, 5DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 5>(false);
+  test_transpose_1d<layout_type1, layout_type2, 5, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 5DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 5>(true);
+  test_transpose_1d<layout_type1, layout_type2, 5, true>();
 }
 
 TYPED_TEST(TestTranspose1D, 6DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 6>(false);
+  test_transpose_1d<layout_type1, layout_type2, 6, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 6DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 6>(true);
+  test_transpose_1d<layout_type1, layout_type2, 6, true>();
 }
 
 TYPED_TEST(TestTranspose1D, 7DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 7>(false);
+  test_transpose_1d<layout_type1, layout_type2, 7, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 7DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 7>(true);
+  test_transpose_1d<layout_type1, layout_type2, 7, true>();
 }
 
 TYPED_TEST(TestTranspose1D, 8DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 8>(false);
+  test_transpose_1d<layout_type1, layout_type2, 8, false>();
 }
 
 TYPED_TEST(TestTranspose1D, 8DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_1d<layout_type1, layout_type2, 8>(true);
+  test_transpose_1d<layout_type1, layout_type2, 8, true>();
 }
 
 TYPED_TEST(TestTranspose2D, 2DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 2>(false);
+  test_transpose_2d<layout_type1, layout_type2, 2, false>();
 }
 
 TYPED_TEST(TestTranspose2D, 2DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 2>(true);
+  test_transpose_2d<layout_type1, layout_type2, 2, true>();
 }
 
 TYPED_TEST(TestTranspose2D, 3DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 3>(false);
+  test_transpose_2d<layout_type1, layout_type2, 3, false>();
 }
 
 TYPED_TEST(TestTranspose2D, 3DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 3>(true);
+  test_transpose_2d<layout_type1, layout_type2, 3, true>();
 }
 
 TYPED_TEST(TestTranspose2D, 4DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 4>(false);
+  test_transpose_2d<layout_type1, layout_type2, 4, false>();
 }
 
 TYPED_TEST(TestTranspose2D, 4DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 4>(true);
+  test_transpose_2d<layout_type1, layout_type2, 4, true>();
 }
 
 TYPED_TEST(TestTranspose2D, 5DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 5>(false);
+  test_transpose_2d<layout_type1, layout_type2, 5, false>();
 }
 
 TYPED_TEST(TestTranspose2D, 5DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 5>(true);
+  test_transpose_2d<layout_type1, layout_type2, 5, true>();
 }
 
 TYPED_TEST(TestTranspose2D, 6DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 6>(false);
+  test_transpose_2d<layout_type1, layout_type2, 6, false>();
 }
 
 TYPED_TEST(TestTranspose2D, 6DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 6>(true);
+  test_transpose_2d<layout_type1, layout_type2, 6, true>();
 }
 
 TYPED_TEST(TestTranspose2D, 7DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 7>(false);
+  test_transpose_2d<layout_type1, layout_type2, 7, false>();
 }
 
 TYPED_TEST(TestTranspose2D, 7DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 7>(true);
+  test_transpose_2d<layout_type1, layout_type2, 7, true>();
 }
 
 TYPED_TEST(TestTranspose2D, 8DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 8>(false);
+  test_transpose_2d<layout_type1, layout_type2, 8, false>();
 }
 
 TYPED_TEST(TestTranspose2D, 8DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_2d<layout_type1, layout_type2, 8>(true);
+  test_transpose_2d<layout_type1, layout_type2, 8, true>();
 }
 
 TYPED_TEST(TestTranspose3D, 3DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 3>(false);
+  test_transpose_3d<layout_type1, layout_type2, 3, false>();
 }
 
 TYPED_TEST(TestTranspose3D, 3DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 3>(true);
+  test_transpose_3d<layout_type1, layout_type2, 3, true>();
 }
 
 TYPED_TEST(TestTranspose3D, 4DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 4>(false);
+  test_transpose_3d<layout_type1, layout_type2, 4, false>();
 }
 
 TYPED_TEST(TestTranspose3D, 4DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 4>(true);
+  test_transpose_3d<layout_type1, layout_type2, 4, true>();
 }
 
 TYPED_TEST(TestTranspose3D, 5DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 5>(false);
+  test_transpose_3d<layout_type1, layout_type2, 5, false>();
 }
 
 TYPED_TEST(TestTranspose3D, 5DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 5>(true);
+  test_transpose_3d<layout_type1, layout_type2, 5, true>();
 }
 
 TYPED_TEST(TestTranspose3D, 6DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 6>(false);
+  test_transpose_3d<layout_type1, layout_type2, 6, false>();
 }
 
 TYPED_TEST(TestTranspose3D, 6DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 6>(true);
+  test_transpose_3d<layout_type1, layout_type2, 6, true>();
 }
 
 TYPED_TEST(TestTranspose3D, 7DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 7>(false);
+  test_transpose_3d<layout_type1, layout_type2, 7, false>();
 }
 
 TYPED_TEST(TestTranspose3D, 7DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 7>(true);
+  test_transpose_3d<layout_type1, layout_type2, 7, true>();
 }
 
 TYPED_TEST(TestTranspose3D, 8DView) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 8>(false);
+  test_transpose_3d<layout_type1, layout_type2, 8, false>();
 }
 
 TYPED_TEST(TestTranspose3D, 8DView_with_bounds_check) {
   using layout_type1 = typename TestFixture::layout_type1;
   using layout_type2 = typename TestFixture::layout_type2;
 
-  test_transpose_3d<layout_type1, layout_type2, 8>(true);
+  test_transpose_3d<layout_type1, layout_type2, 8, true>();
 }
 
 TYPED_TEST(TestTranspose2D, overlap) {
@@ -727,4 +781,18 @@ TYPED_TEST(TestTranspose2D, overlap) {
   using layout_type2 = typename TestFixture::layout_type2;
 
   test_transpose_overlap<layout_type1, layout_type2>();
+}
+
+TYPED_TEST(TestTransposeScaleType, 3DView) {
+  using value_type = typename TestFixture::value_type;
+  using scale_type = typename TestFixture::scale_type;
+
+  test_transpose_scale_type<value_type, scale_type, false>();
+}
+
+TYPED_TEST(TestTransposeScaleType, 3DView_with_bounds_check) {
+  using value_type = typename TestFixture::value_type;
+  using scale_type = typename TestFixture::scale_type;
+
+  test_transpose_scale_type<value_type, scale_type, true>();
 }
