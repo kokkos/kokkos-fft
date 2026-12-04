@@ -56,7 +56,6 @@ bool is_transpose_needed(const std::array<IndexType, DIM>& map) {
 /// coefficient (default: false)
 template <typename IndexType, bool BoundsCheck = false, bool ToScale = false>
 struct Transpose {
- private:
   /// \brief Helper functor to perform the transpose operation
   /// \tparam InViewType The input view type
   /// \tparam OutViewType The output view type
@@ -123,7 +122,6 @@ struct Transpose {
     }
   };
 
- public:
   /// \brief Constructor for the Transpose functor, which launches the
   /// transpose.
   ///
