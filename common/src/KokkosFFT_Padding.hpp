@@ -45,16 +45,17 @@ struct ScaledCopy {
 
   template <typename... IndicesType>
   KOKKOS_INLINE_FUNCTION void operator()(const IndicesType... indices) const {
-    using IndexType = std::common_type_t<IndicesType...>;
     if constexpr (DstViewType::rank() <= 6) {
       m_dst(indices...) =
           static_cast<dst_value_type>(m_src(indices...) * m_coef);
     } else if constexpr (DstViewType::rank() == 7) {
+      using IndexType = std::common_type_t<IndicesType...>;
       for (IndexType i6 = 0; i6 < IndexType(m_dst.extent(6)); i6++) {
         m_dst(indices..., i6) =
             static_cast<dst_value_type>(m_src(indices..., i6) * m_coef);
       }
     } else if constexpr (DstViewType::rank() == 8) {
+      using IndexType = std::common_type_t<IndicesType...>;
       for (IndexType i6 = 0; i6 < IndexType(m_dst.extent(6)); i6++) {
         for (IndexType i7 = 0; i7 < IndexType(m_dst.extent(7)); i7++) {
           m_dst(indices..., i6, i7) =
