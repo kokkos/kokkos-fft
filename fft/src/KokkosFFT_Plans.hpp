@@ -293,7 +293,11 @@ class Plan {
               out.data(), Impl::create_layout<LayoutType>(out_padded_extents));
         }
       }
-      Impl::transpose(m_exec_space, in_padded, in_T, m_map, to_bounds_check);
+      if (to_bounds_check) {
+        Impl::transpose<true>(m_exec_space, in_padded, in_T, m_map);
+      } else {
+        Impl::transpose(m_exec_space, in_padded, in_T, m_map);
+      }
       execute_fft(in_T, out_T, norm);
       Impl::transpose(m_exec_space, out_T, out_padded, m_map_inv);
     } else {
