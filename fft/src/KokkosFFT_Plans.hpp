@@ -299,7 +299,8 @@ class Plan {
 
     ManageableInViewType in_s;
     InViewType in_tmp;
-    if (m_is_crop_or_pad_needed) {
+    if (m_is_crop_or_pad_needed && !m_is_transpose_needed) {
+      // With transpose, the crop or pad is merged into the transpose below
       using LayoutType = typename ManageableInViewType::array_layout;
       in_s             = ManageableInViewType("in_s",
                                               Impl::create_layout<LayoutType>(m_shape));
@@ -355,9 +356,16 @@ class Plan {
               out.data(), Impl::create_layout<LayoutType>(out_padded_extents));
         }
       }
-      // in_T is at least as large as in_padded in every direction (R2C: the
-      // padded real input), so that no bounds check is needed
-      Impl::transpose(m_exec_space, in_padded, in_T, m_map);
+      if (m_is_crop_or_pad_needed) {
+        // Crop or pad in into in_T in the same pass as the transpose: every
+        // element of in_T is written, the ones out of the bounds of in with
+        // zero (in-place transforms are not allowed with crop or pad)
+        Impl::transpose_crop_or_pad(m_exec_space, in, in_T, m_map);
+      } else {
+        // in_T is at least as large as in_padded in every direction (R2C: the
+        // padded real input), so that no bounds check is needed
+        Impl::transpose(m_exec_space, in_padded, in_T, m_map);
+      }
       execute_fft(in_T, out_T);
 
       // Normalization is fused into the transpose back to the original order.
