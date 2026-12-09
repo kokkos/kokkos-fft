@@ -94,14 +94,32 @@ After the transform, normalization can be applied by setting the ``norm`` argume
 
 For users who already have own normalization functions, please specify ``none`` option.
 
-Memory consmpution
+Memory consumption
 ------------------
 
-In order to support FFT over arbitral axes, 
-Kokkos-FFT performs transpose operations internally and apply FFT on contiguous data.
-For size ``n`` input, this requires internal buffers of size ``2n`` in addition to the buffers used by FFT library. 
-Performance overhead from transpose may be not critical but memory consumptions are problematic. 
-If memory consumption matters, it is recommended to make data contiguous so that transpose is not performed. 
+In order to support FFT over arbitrary axes,
+Kokkos-FFT performs transpose operations internally and applies FFT on contiguous data.
+The transposed data is held in a single internal buffer, on which the FFT is performed in place.
+If the input is also cropped or padded (``n`` or ``s`` is given), this is done in the same pass as the transpose.
+The internal buffers are allocated at each execution, in addition to the work area used by the FFT library:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Case
+     - Internal buffer allocated at each execution
+   * - FFT over contiguous axes
+     - None
+   * - FFT over contiguous axes with crop or pad
+     - The cropped or padded input
+   * - FFT that needs a transpose (with or without crop or pad)
+     - The complex side of the transform, transposed
+   * - Const input, FFT over contiguous axes without crop or pad
+     - None for C2C and R2C (the input is copied into the output), the complex input for C2R
+
+For size ``n`` complex data, the buffer of a transform that needs a transpose has size ``n``.
+Performance overhead from transpose may be not critical but memory consumptions are problematic.
+If memory consumption matters, it is recommended to make data contiguous so that transpose is not performed.
 The following listing shows examples with and without transpose operation.
 
 .. code-block:: C++
@@ -203,7 +221,7 @@ The following listing shows examples of axes parameters with negative or positiv
 Inplace transform
 -----------------
 
-Inplace transform is supported in Kokkos-FFT in case transpose or reshape is not needed. 
+Inplace transform is supported in Kokkos-FFT in case reshape (crop or pad) is not needed.
 For standard FFTs, we can just use the same input and output Views. For real FFTs, we need to use a single complex View and make 
 an unmanaged View which is an alias to the complex View. In addition, we need to pay attention to the extents of a real View,
 which should define the shape of the transform, not the reinterpreted shape of the complex View (see :doc:`minimum working example<../samples/08_inplace_FFT>`). 
@@ -261,3 +279,35 @@ The following listing shows examples of inplace transforms.
 
    You can reuse a plan for inplace transform. However, you cannot reuse a plan
    for inplace transform for out-of-place transform and vice versa.
+
+Const input
+-----------
+
+The FFT libraries used as backends may overwrite their input, e.g. complex-to-real transforms with FFTW or cuFFT.
+A non-const input View is passed to the backend as is, so its data may be modified by the transform.
+To keep the input unchanged, use a View of const values as input: Kokkos-FFT then passes a copy of the input to the backend.
+For C2C and R2C transforms over contiguous axes without crop or pad, the input is copied into the output and transformed in place there,
+so that no additional memory is needed; in the other cases, the copy is the internal buffer described in `Memory consumption`_.
+An inplace transform cannot be performed with a const input, since the output overwrites the input: it throws a ``std::runtime_error``.
+The output View must not be const.
+
+.. code-block:: C++
+
+   template <typename T> using View2D = Kokkos::View<T**, Kokkos::LayoutRight, execution_space>;
+   template <typename T> using ConstView2D = Kokkos::View<const T**, Kokkos::LayoutRight, execution_space>;
+   const int n0 = 4, n1 = 8;
+
+   View2D<Kokkos::complex<double>> x_hat("x_hat", n0, n1 / 2 + 1);
+   View2D<double> x("x", n0, n1);
+
+   // [OK] x_hat is not modified
+   ConstView2D<Kokkos::complex<double>> x_hat_const = x_hat;
+   KokkosFFT::irfft2(execution_space(), x_hat_const, x);
+
+   // x_hat may be modified by the backend
+   KokkosFFT::irfft2(execution_space(), x_hat, x);
+
+   // [NG, Runtime error] Inplace transform with a const input
+   View2D<Kokkos::complex<double>> y("y", n0, n1);
+   ConstView2D<Kokkos::complex<double>> y_const = y;
+   KokkosFFT::fft2(execution_space(), y_const, y);

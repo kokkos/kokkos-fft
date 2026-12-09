@@ -62,8 +62,14 @@ namespace KokkosFFT {
 /// created. If there are inconsistency in input and output views, the
 /// compilation would fail.
 ///
+/// The backend FFT library may overwrite its input: a non-const input View may
+/// be modified by the execution. If the value type of InViewType is const, the
+/// input is not modified: the FFT is performed on a copy of it. In-place
+/// transforms with a const input are rejected.
+///
 /// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the FFT
+/// \tparam InViewType: Input View type for the FFT, whose value type may be
+/// const
 /// \tparam OutViewType: Output View type for the FFT
 /// \tparam DIM: The dimensionality of the FFT
 template <typename ExecutionSpace, typename InViewType, typename OutViewType,
