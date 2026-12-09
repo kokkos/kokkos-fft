@@ -4,9 +4,12 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <array>
 #include <concepts>
+#include <optional>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <Kokkos_Random.hpp>
 #include "KokkosFFT_Transform.hpp"
 #include "Test_Utils.hpp"
@@ -3364,6 +3367,249 @@ void test_fft1_hfft_overlap(T atol = 1.0e-12) {
   exec.fence();
   EXPECT_TRUE(allclose(exec, out_partial, out_ref2, 1.e-5, atol));
 }
+
+// Tests for const input Views
+template <typename ViewType>
+ViewType clone_view(const execution_space& exec, const ViewType& v) {
+  ViewType copy(std::string(v.label()) + "_copy", v.layout());
+  Kokkos::deep_copy(exec, copy, v);
+  return copy;
+}
+
+/// \brief Run func on a non-const copy of in and on a const View of in, and
+/// check that the outputs match and that in is unchanged
+template <typename InViewType, typename OutViewType, typename FuncType>
+void check_const_input(const InViewType& in, const OutViewType& out,
+                       FuncType func, double atol) {
+  using ConstInViewType =
+      Kokkos::View<typename InViewType::const_data_type,
+                   typename InViewType::array_layout, execution_space>;
+  using out_value_type = typename OutViewType::non_const_value_type;
+  execution_space exec;
+  auto in_copy = clone_view(exec, in);
+  auto in_ref  = clone_view(exec, in);
+  auto out_ref = clone_view(exec, out);
+  func(in_copy, out_ref);
+
+  // A const input is first copied into out for C2C and R2C: the initial
+  // values of out must not matter
+  Kokkos::deep_copy(exec, out, out_value_type(-7));
+  ConstInViewType in_const = in;
+  func(in_const, out);
+  exec.fence();
+
+  EXPECT_TRUE(allclose(exec, in, in_ref, 0.0, 0.0));
+  EXPECT_TRUE(allclose(exec, out, out_ref, 1.e-5, atol));
+}
+
+/// \brief Check the C2C, R2C and C2R transforms (and hfft and ihfft for 1D)
+/// of const 3D input Views over axes, with the shape s (0: unchanged)
+template <typename T, typename LayoutType, std::size_t DIM>
+void test_const_input_3dview(KokkosFFT::axis_type<DIM> axes, shape_type<DIM> s,
+                             KokkosFFT::Normalization norm, T atol) {
+  using RealView3DType = Kokkos::View<T***, LayoutType, execution_space>;
+  using ComplexView3DType =
+      Kokkos::View<Kokkos::complex<T>***, LayoutType, execution_space>;
+  using extents_type         = std::array<std::size_t, 3>;
+  const extents_type extents = {4, 5, 6};
+  auto make_view             = [](auto view_type, const std::string& label,
+                      const extents_type& ext) {
+    return decltype(view_type)(label, ext[0], ext[1], ext[2]);
+  };
+  auto non_negative = [](int axis) { return axis < 0 ? 3 + axis : axis; };
+  const std::size_t last_axis = non_negative(axes.back());
+
+  // Real side of the transform after crop or pad, the complex output of R2C,
+  // and the half spectrum of the real input, used as input of C2R
+  extents_type real_extents = extents;
+  for (std::size_t i = 0; i < DIM; i++) {
+    if (s.at(i) > 0) real_extents.at(non_negative(axes.at(i))) = s.at(i);
+  }
+  extents_type complex_extents = real_extents, half_extents = extents;
+  complex_extents.at(last_axis) = real_extents.at(last_axis) / 2 + 1;
+  half_extents.at(last_axis)    = extents.at(last_axis) / 2 + 1;
+
+  execution_space exec;
+  Kokkos::Random_XorShift64_Pool<execution_space> random_pool(/*seed=*/12345);
+  auto x  = make_view(ComplexView3DType{}, "x", extents);
+  auto xr = make_view(RealView3DType{}, "xr", extents);
+  Kokkos::fill_random(exec, x, random_pool, Kokkos::complex<T>(1.0, 1.0));
+  Kokkos::fill_random(exec, xr, random_pool, 1.0);
+
+  // The half spectrum of a real View, so that the result of C2R does not
+  // depend on how a backend treats the imaginary parts it ignores
+  auto x_half = make_view(ComplexView3DType{}, "x_half", half_extents);
+  auto out_c  = make_view(ComplexView3DType{}, "out_c", real_extents);
+  auto out_rc = make_view(ComplexView3DType{}, "out_rc", complex_extents);
+  auto out_r  = make_view(RealView3DType{}, "out_r", real_extents);
+
+  if constexpr (DIM == 1) {
+    std::optional<std::size_t> n;
+    if (s.at(0) > 0) n = s.at(0);
+    const int axis = axes.at(0);
+    KokkosFFT::rfft(exec, xr, x_half, KokkosFFT::Normalization::backward, axis);
+    check_const_input(
+        x, out_c,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::fft(exec, in, out, norm, axis, n);
+        },
+        atol);
+    check_const_input(
+        x, out_c,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::ifft(exec, in, out, norm, axis, n);
+        },
+        atol);
+    check_const_input(
+        xr, out_rc,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::rfft(exec, in, out, norm, axis, n);
+        },
+        atol);
+    check_const_input(
+        xr, out_rc,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::ihfft(exec, in, out, norm, axis, n);
+        },
+        atol);
+    check_const_input(
+        x_half, out_r,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::irfft(exec, in, out, norm, axis, n);
+        },
+        atol);
+    check_const_input(
+        x_half, out_r,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::hfft(exec, in, out, norm, axis, n);
+        },
+        atol);
+  } else if constexpr (DIM == 2) {
+    KokkosFFT::rfft2(exec, xr, x_half, KokkosFFT::Normalization::backward,
+                     axes);
+    check_const_input(
+        x, out_c,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::fft2(exec, in, out, norm, axes, s);
+        },
+        atol);
+    check_const_input(
+        x, out_c,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::ifft2(exec, in, out, norm, axes, s);
+        },
+        atol);
+    check_const_input(
+        xr, out_rc,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::rfft2(exec, in, out, norm, axes, s);
+        },
+        atol);
+    check_const_input(
+        x_half, out_r,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::irfft2(exec, in, out, norm, axes, s);
+        },
+        atol);
+  } else {
+    KokkosFFT::rfftn(exec, xr, x_half, axes,
+                     KokkosFFT::Normalization::backward);
+    check_const_input(
+        x, out_c,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::fftn(exec, in, out, axes, norm, s);
+        },
+        atol);
+    check_const_input(
+        x, out_c,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::ifftn(exec, in, out, axes, norm, s);
+        },
+        atol);
+    check_const_input(
+        xr, out_rc,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::rfftn(exec, in, out, axes, norm, s);
+        },
+        atol);
+    check_const_input(
+        x_half, out_r,
+        [&](const auto& in, const auto& out) {
+          KokkosFFT::irfftn(exec, in, out, axes, norm, s);
+        },
+        atol);
+  }
+}
+
+constexpr std::array<KokkosFFT::Normalization, 4> all_norms = {
+    KokkosFFT::Normalization::backward, KokkosFFT::Normalization::ortho,
+    KokkosFFT::Normalization::forward, KokkosFFT::Normalization::none};
+
+std::string to_string(KokkosFFT::Normalization norm) {
+  switch (norm) {
+    case KokkosFFT::Normalization::forward: return "forward";
+    case KokkosFFT::Normalization::backward: return "backward";
+    case KokkosFFT::Normalization::ortho: return "ortho";
+    case KokkosFFT::Normalization::none: return "none";
+  }
+  return "";
+}
+
+template <std::size_t DIM>
+std::string to_string(const std::array<int, DIM>& axes,
+                      const shape_type<DIM>& s, KokkosFFT::Normalization norm) {
+  std::string str = "axes =";
+  for (auto axis : axes) str += " " + std::to_string(axis);
+  str += ", s =";
+  for (auto n : s) str += " " + std::to_string(n);
+  return str + ", norm = " + to_string(norm);
+}
+
+// 1D transforms of const input Views: along the contiguous axis (-1 for
+// LayoutRight, 0 for LayoutLeft) or not (transpose), and with crop or pad
+template <typename T, typename LayoutType>
+void test_fft1_const_input_3dview(T atol) {
+  for (int axis : {-1, 0, 1}) {
+    for (std::size_t n : {0, 3, 8}) {
+      for (auto norm : all_norms) {
+        KokkosFFT::axis_type<1> axes = {axis};
+        shape_type<1> s              = {n};
+        SCOPED_TRACE(to_string(axes, s, norm));
+        test_const_input_3dview<T, LayoutType, 1>(axes, s, norm, atol);
+      }
+    }
+  }
+}
+
+// 2D transforms of const input Views
+template <typename T, typename LayoutType>
+void test_fft2_const_input_3dview(T atol) {
+  using axes_type = KokkosFFT::axis_type<2>;
+  for (auto axes :
+       {axes_type{-2, -1}, axes_type{0, 1}, axes_type{0, 2}, axes_type{1, 0}}) {
+    for (auto s : {shape_type<2>{}, shape_type<2>{3, 8}}) {
+      for (auto norm : all_norms) {
+        SCOPED_TRACE(to_string(axes, s, norm));
+        test_const_input_3dview<T, LayoutType, 2>(axes, s, norm, atol);
+      }
+    }
+  }
+}
+
+// ND transforms of const input Views
+template <typename T, typename LayoutType>
+void test_fftn_const_input_3dview(T atol) {
+  using axes_type = KokkosFFT::axis_type<3>;
+  for (auto axes :
+       {axes_type{0, 1, 2}, axes_type{2, 1, 0}, axes_type{1, 2, 0}}) {
+    for (auto s : {shape_type<3>{}, shape_type<3>{3, 4, 8}}) {
+      for (auto norm : all_norms) {
+        SCOPED_TRACE(to_string(axes, s, norm));
+        test_const_input_3dview<T, LayoutType, 3>(axes, s, norm, atol);
+      }
+    }
+  }
+}
 }  // namespace
 
 TYPED_TEST_SUITE(FFT1D, test_types);
@@ -3737,4 +3983,29 @@ TYPED_TEST(FFT1D, 1DFFT_1DView_hfft_overlap) {
 
   float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
   test_fft1_hfft_overlap<float_type, layout_type>(atol);
+}
+
+// Transforms of const input Views: the input is unchanged
+TYPED_TEST(FFT1D, Const_3DView) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-12;
+  test_fft1_const_input_3dview<float_type, layout_type>(atol);
+}
+
+TYPED_TEST(FFT2D, Const_3DView) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-12;
+  test_fft2_const_input_3dview<float_type, layout_type>(atol);
+}
+
+TYPED_TEST(FFTND, Const_3DView) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-12;
+  test_fftn_const_input_3dview<float_type, layout_type>(atol);
 }

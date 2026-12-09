@@ -245,11 +245,12 @@ template <typename T>
 using base_container_value_type = typename base_container_value<T>::value_type;
 
 /// \brief Helper to define a managed View type from a managed or unmanaged
-/// View type
+/// View type. The value type is non-const, so that a View of this type can
+/// be allocated and written (e.g. a buffer for a View of const values).
 template <typename T>
 struct manageable_view_type {
-  using type = Kokkos::View<typename T::data_type, typename T::array_layout,
-                            typename T::memory_space>;
+  using type = Kokkos::View<typename T::non_const_data_type,
+                            typename T::array_layout, typename T::memory_space>;
 };
 
 /// \brief Primary template: recurse by adding one pointer and decreasing Rank.

@@ -2,9 +2,12 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
+#include <algorithm>
 #include <array>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
@@ -15,6 +18,7 @@
 #include "KokkosFFT_Common_Types.hpp"
 #include "KokkosFFT_Mapping.hpp"
 #include "KokkosFFT_Extents.hpp"
+#include "KokkosFFT_Padding.hpp"
 #include "KokkosFFT_Transpose.hpp"
 #include "KokkosFFT_Testing_Allclose.hpp"
 
@@ -62,6 +66,12 @@ struct TestTranspose1D : public ::testing::Test {
 
 template <typename T>
 struct TestTranspose2D : public ::testing::Test {
+  using layout_type1 = typename T::first_type;
+  using layout_type2 = typename T::second_type;
+};
+
+template <typename T>
+struct TestTransposeCropOrPad : public ::testing::Test {
   using layout_type1 = typename T::first_type;
   using layout_type2 = typename T::second_type;
 };
@@ -419,6 +429,118 @@ void test_transpose_scale_type() {
   }
 }
 
+/// \brief Check transpose_crop_or_pad against crop_or_pad followed by
+/// transpose, for a given map and perturbation of the output extents
+/// \tparam LayoutType1 The layout of the input view
+/// \tparam LayoutType2 The layout of the output view
+/// \tparam InViewType The type of the input view
+/// \tparam DIM The rank of the Views
+///
+/// \param[in] x The input view
+/// \param[in] map The map for permutation
+/// \param[in] deltas The perturbations of the transposed extents: negative
+/// crops, positive pads
+template <typename LayoutType1, typename LayoutType2, typename InViewType,
+          std::size_t DIM>
+void check_transpose_crop_or_pad(const InViewType& x,
+                                 const KokkosFFT::axis_type<DIM>& map,
+                                 const std::array<int, DIM>& deltas) {
+  using view_data_type = KokkosFFT::Impl::add_pointer_n_t<double, DIM>;
+  using ViewLayout1type =
+      Kokkos::View<view_data_type, LayoutType1, execution_space>;
+  using ViewLayout2type =
+      Kokkos::View<view_data_type, LayoutType2, execution_space>;
+
+  // out(j) = in(i) with j[k] = i[map[k]]: the extent k of out corresponds
+  // to the extent map[k] of in
+  std::array<std::size_t, DIM> out_extents{}, cropped_extents{};
+  for (std::size_t k = 0; k < DIM; ++k) {
+    out_extents.at(k) = static_cast<std::size_t>(
+        static_cast<int>(x.extent(map.at(k))) + deltas.at(k));
+    cropped_extents.at(map.at(k)) = out_extents.at(k);
+  }
+
+  // Reference: crop or pad (zeros), then transpose
+  execution_space exec;
+  ViewLayout1type x_cropped(
+      "x_cropped",
+      KokkosFFT::Impl::create_layout<LayoutType1>(cropped_extents));
+  auto out_layout = KokkosFFT::Impl::create_layout<LayoutType2>(out_extents);
+  ViewLayout2type xt("xt", out_layout), xt_ref("xt_ref", out_layout);
+  KokkosFFT::Impl::crop_or_pad(exec, x, x_cropped);
+  KokkosFFT::Impl::transpose(exec, x_cropped, xt_ref, map);
+
+  // Every element of xt must be written, including the zeros of the padding
+  Kokkos::deep_copy(exec, xt, 7.0);
+  KokkosFFT::Impl::transpose_crop_or_pad(exec, x, xt, map);
+  exec.fence();
+  EXPECT_THAT(xt, KokkosFFT::Testing::allclose(xt_ref, 1.e-5, 1.e-12));
+}
+
+/// \brief Test transpose_crop_or_pad. Up to 3D, all the maps and all the
+/// combinations of cropping, keeping and padding each axis by one. Above,
+/// the identity and the reversed maps, without and with alternating crop
+/// and pad.
+template <typename LayoutType1, typename LayoutType2, std::size_t DIM>
+void test_transpose_crop_or_pad() {
+  using view_data_type = KokkosFFT::Impl::add_pointer_n_t<double, DIM>;
+  using ViewLayout1type =
+      Kokkos::View<view_data_type, LayoutType1, execution_space>;
+
+  auto in_extents = get_extents<int, DIM>();
+  ViewLayout1type x("x",
+                    KokkosFFT::Impl::create_layout<LayoutType1>(in_extents));
+
+  execution_space exec;
+  Kokkos::Random_XorShift64_Pool<execution_space> random_pool(12345);
+  Kokkos::fill_random(exec, x, random_pool, 1.0);
+  exec.fence();
+
+  KokkosFFT::axis_type<DIM> map{};
+  std::iota(map.begin(), map.end(), 0);
+  if constexpr (DIM <= 3) {
+    // All the perturbations in {-1, 0, 1}^DIM
+    std::size_t nb_deltas = 1;
+    for (std::size_t i = 0; i < DIM; ++i) nb_deltas *= 3;
+    do {
+      for (std::size_t n = 0; n < nb_deltas; ++n) {
+        std::array<int, DIM> deltas{};
+        std::size_t code = n;
+        for (std::size_t i = 0; i < DIM; ++i) {
+          deltas.at(i) = static_cast<int>(code % 3) - 1;
+          code /= 3;
+        }
+        check_transpose_crop_or_pad<LayoutType1, LayoutType2>(x, map, deltas);
+      }
+    } while (std::next_permutation(map.begin(), map.end()));
+  } else {
+    std::array<int, DIM> no_deltas{}, alternating_deltas{};
+    for (std::size_t i = 0; i < DIM; ++i) {
+      alternating_deltas.at(i) = i % 2 == 0 ? 1 : -1;
+    }
+    KokkosFFT::axis_type<DIM> reversed_map = map;
+    std::reverse(reversed_map.begin(), reversed_map.end());
+    for (const auto& m : {map, reversed_map}) {
+      check_transpose_crop_or_pad<LayoutType1, LayoutType2>(x, m, no_deltas);
+      check_transpose_crop_or_pad<LayoutType1, LayoutType2>(x, m,
+                                                            alternating_deltas);
+    }
+  }
+}
+
+template <typename LayoutType1, typename LayoutType2>
+void test_transpose_crop_or_pad_overlap() {
+  using ViewLayout1type = Kokkos::View<double**, LayoutType1, execution_space>;
+  using ViewLayout2type = Kokkos::View<double**, LayoutType2, execution_space>;
+  const KokkosFFT::axis_type<2> map{1, 0};
+
+  execution_space exec;
+  ViewLayout1type x("x", 3, 5);
+  ViewLayout2type xT_alias(x.data(), 5, 3);
+  EXPECT_THROW(KokkosFFT::Impl::transpose_crop_or_pad(exec, x, xT_alias, map),
+               std::runtime_error);
+}
+
 template <typename LayoutType1, typename LayoutType2>
 void test_transpose_overlap() {
   using ViewLayout1type = Kokkos::View<double**, LayoutType1, execution_space>;
@@ -476,6 +598,7 @@ TYPED_TEST_SUITE(TestTransposeScaleType, value_scale_types);
 TYPED_TEST_SUITE(TestTranspose1D, layout_types);
 TYPED_TEST_SUITE(TestTranspose2D, layout_types);
 TYPED_TEST_SUITE(TestTranspose3D, layout_types);
+TYPED_TEST_SUITE(TestTransposeCropOrPad, layout_types);
 
 TYPED_TEST(TestIsTransposeNeeded, is_transpose_needed) {
   using value_type = typename TestFixture::value_type;
@@ -795,4 +918,31 @@ TYPED_TEST(TestTransposeScaleType, 3DView_with_bounds_check) {
   using scale_type = typename TestFixture::scale_type;
 
   test_transpose_scale_type<value_type, scale_type, true>();
+}
+
+TYPED_TEST(TestTransposeCropOrPad, 1Dto3DView) {
+  using layout_type1 = typename TestFixture::layout_type1;
+  using layout_type2 = typename TestFixture::layout_type2;
+
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 1>();
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 2>();
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 3>();
+}
+
+TYPED_TEST(TestTransposeCropOrPad, 4Dto8DView) {
+  using layout_type1 = typename TestFixture::layout_type1;
+  using layout_type2 = typename TestFixture::layout_type2;
+
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 4>();
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 5>();
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 6>();
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 7>();
+  test_transpose_crop_or_pad<layout_type1, layout_type2, 8>();
+}
+
+TYPED_TEST(TestTransposeCropOrPad, Overlap) {
+  using layout_type1 = typename TestFixture::layout_type1;
+  using layout_type2 = typename TestFixture::layout_type2;
+
+  test_transpose_crop_or_pad_overlap<layout_type1, layout_type2>();
 }

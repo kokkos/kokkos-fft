@@ -28,7 +28,8 @@ namespace KokkosFFT {
 /// \tparam OutViewType: Output View type for the fft
 ///
 /// \param plan [in] KokkosFFT Plan to be executed
-/// \param in [in] Input data
+/// \param in [in] Input data, which may be modified unless its value type is
+/// const
 /// \param out [out] Output data
 /// \param norm [in] How the normalization is applied (default, backward)
 template <typename PlanType, typename InViewType, typename OutViewType>

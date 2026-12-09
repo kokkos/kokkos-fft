@@ -2,8 +2,13 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
+#include <array>
 #include <concepts>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
 #include <gtest/gtest.h>
 #include <Kokkos_Random.hpp>
 #include "KokkosFFT_Plans.hpp"
@@ -899,6 +904,206 @@ void test_plan_1dfft_1dview_overlap() {
   EXPECT_THROW(KokkosFFT::execute(plan_null, a, b), std::runtime_error);
 }
 
+// Tests for Plans of const input Views
+template <typename T, typename LayoutType>
+void test_plan_const_input() {
+  const std::size_t n0 = 4, n1 = 6;
+  using RealView2DType = Kokkos::View<T**, LayoutType, execution_space>;
+  using ComplexView2DType =
+      Kokkos::View<Kokkos::complex<T>**, LayoutType, execution_space>;
+  using ConstRealView2DType =
+      Kokkos::View<const T**, LayoutType, execution_space>;
+  using ConstComplexView2DType =
+      Kokkos::View<const Kokkos::complex<T>**, LayoutType, execution_space>;
+  execution_space exec;
+
+  // In-place with a const input is rejected, since the input would be
+  // overwritten
+  const int axis_contiguous = std::is_same_v<LayoutType, Kokkos::LayoutRight>
+                                  ? /*axis=*/-1
+                                  : /*axis=*/0;
+  const std::size_t n_contiguous = axis_contiguous == 0 ? n0 : n1;
+  const std::size_t n_half       = n_contiguous / 2 + 1;
+  ComplexView2DType a("a", n0, n1);
+  ComplexView2DType a_hat = axis_contiguous == 0
+                                ? ComplexView2DType("a_hat", n_half, n1)
+                                : ComplexView2DType("a_hat", n0, n_half);
+  RealView2DType ar(reinterpret_cast<T*>(a_hat.data()), n0, n1);
+  ConstComplexView2DType a_const = a, a_hat_const = a_hat;
+  ConstRealView2DType ar_const = ar;
+  for (int axis : {0, 1}) {
+    EXPECT_THROW(
+        {
+          KokkosFFT::Plan plan(exec, a_const, a, KokkosFFT::Direction::forward,
+                               axis);
+        },
+        std::runtime_error);
+  }
+  EXPECT_THROW(
+      {
+        KokkosFFT::Plan plan(exec, ar_const, a_hat,
+                             KokkosFFT::Direction::forward, axis_contiguous);
+      },
+      std::runtime_error);
+  EXPECT_THROW(
+      {
+        KokkosFFT::Plan plan(exec, a_hat_const, ar,
+                             KokkosFFT::Direction::backward, axis_contiguous);
+      },
+      std::runtime_error);
+
+  // A Plan of a const input executed several times, with other Views of the
+  // same shape: same results as a Plan of a non-const input, and the inputs
+  // are unchanged
+  Kokkos::Random_XorShift64_Pool<execution_space> random_pool(/*seed=*/12345);
+  const Kokkos::complex<T> z(1.0, 1.0);
+  const double atol = std::same_as<T, float> ? 1.0e-5 : 1.0e-12;
+  for (int axis : {0, 1}) {
+    ComplexView2DType x0("x0", n0, n1), x1("x1", n0, n1);
+    ComplexView2DType x0_ref("x0_ref", n0, n1), x1_ref("x1_ref", n0, n1);
+    ComplexView2DType y0("y0", n0, n1), y1("y1", n0, n1);
+    ComplexView2DType y_ref("y_ref", n0, n1);
+    Kokkos::fill_random(exec, x0, random_pool, z);
+    Kokkos::fill_random(exec, x1, random_pool, z);
+    Kokkos::deep_copy(exec, x0_ref, x0);
+    Kokkos::deep_copy(exec, x1_ref, x1);
+
+    ConstComplexView2DType x0_const = x0, x1_const = x1;
+    KokkosFFT::Plan plan(exec, x0_const, y0, KokkosFFT::Direction::forward,
+                         axis);
+    ComplexView2DType x_tmp("x_tmp", n0, n1);
+    KokkosFFT::Plan plan_ref(exec, x_tmp, y_ref, KokkosFFT::Direction::forward,
+                             axis);
+    for (auto norm : {KokkosFFT::Normalization::backward,
+                      KokkosFFT::Normalization::ortho}) {
+      KokkosFFT::execute(plan, x0_const, y0, norm);
+      KokkosFFT::execute(plan, x1_const, y1, norm);
+      exec.fence();
+      EXPECT_TRUE(allclose(exec, x0, x0_ref, 0.0, 0.0));
+      EXPECT_TRUE(allclose(exec, x1, x1_ref, 0.0, 0.0));
+
+      Kokkos::deep_copy(exec, x_tmp, x0_ref);
+      KokkosFFT::execute(plan_ref, x_tmp, y_ref, norm);
+      exec.fence();
+      EXPECT_TRUE(allclose(exec, y0, y_ref, 1.e-5, atol));
+      Kokkos::deep_copy(exec, x_tmp, x1_ref);
+      KokkosFFT::execute(plan_ref, x_tmp, y_ref, norm);
+      exec.fence();
+      EXPECT_TRUE(allclose(exec, y1, y_ref, 1.e-5, atol));
+    }
+  }
+}
+
+// Number of allocations through Kokkos, except the internal ones of Kokkos
+int allocation_count = 0;
+void count_allocation(const Kokkos::Tools::SpaceHandle, const char* label,
+                      const void*, const uint64_t) {
+  if (!std::string_view(label).starts_with("Kokkos::")) allocation_count++;
+}
+
+/// \brief Count the allocations made through Kokkos by one execution of plan,
+/// after a first execution, which may allocate lazily (e.g. Kokkos internal
+/// buffers)
+template <typename PlanType, typename InViewType, typename OutViewType>
+int count_allocations_in_execute(const PlanType& plan, const InViewType& in,
+                                 const OutViewType& out) {
+  execution_space exec;
+  KokkosFFT::execute(plan, in, out);
+  exec.fence();
+
+  auto callbacks   = Kokkos::Tools::Experimental::get_callbacks();
+  allocation_count = 0;
+  Kokkos::Tools::Experimental::set_allocate_data_callback(count_allocation);
+  KokkosFFT::execute(plan, in, out);
+  exec.fence();
+  Kokkos::Tools::Experimental::set_callbacks(callbacks);
+  return allocation_count;
+}
+
+// Tests for the number of buffers allocated by the execution of a Plan
+template <typename T, typename LayoutType>
+void test_plan_buffer_allocations() {
+  const std::size_t n0 = 4, n1 = 5, n2 = 6;
+  using RealView3DType = Kokkos::View<T***, LayoutType, execution_space>;
+  using ComplexView3DType =
+      Kokkos::View<Kokkos::complex<T>***, LayoutType, execution_space>;
+  using extents_type = std::array<std::size_t, 3>;
+  execution_space exec;
+
+  // The contiguous axis needs no transpose, the middle one does
+  const int axis_contiguous =
+      std::is_same_v<LayoutType, Kokkos::LayoutRight> ? 2 : 0;
+  const int axis_transposed = 1;
+
+  auto extents_along = [&](int axis, std::size_t n) {
+    extents_type extents = {n0, n1, n2};
+    extents.at(axis)     = n;
+    return extents;
+  };
+  auto make_real = [](const std::string& label, const extents_type& e) {
+    return RealView3DType(label, e[0], e[1], e[2]);
+  };
+  auto make_complex = [](const std::string& label, const extents_type& e) {
+    return ComplexView3DType(label, e[0], e[1], e[2]);
+  };
+
+  // Allocations of the execution of a Plan from in to out along axis with
+  // the length n (0: unchanged), with in and with a const View of in
+  auto check = [&](const auto& in, const auto& out, int axis, std::size_t n,
+                   KokkosFFT::Direction direction, int expected,
+                   int expected_const) {
+    std::optional<std::size_t> n_opt;
+    if (n > 0) n_opt = n;
+    SCOPED_TRACE("axis = " + std::to_string(axis) +
+                 ", n = " + std::to_string(n));
+    KokkosFFT::Plan plan(exec, in, out, direction, axis, n_opt);
+    EXPECT_EQ(count_allocations_in_execute(plan, in, out), expected);
+
+    using InViewType      = std::remove_cvref_t<decltype(in)>;
+    using ConstInViewType = Kokkos::View<typename InViewType::const_data_type,
+                                         LayoutType, execution_space>;
+    ConstInViewType in_const = in;
+    KokkosFFT::Plan plan_const(exec, in_const, out, direction, axis, n_opt);
+    EXPECT_EQ(count_allocations_in_execute(plan_const, in_const, out),
+              expected_const);
+  };
+
+  for (int axis : {axis_contiguous, axis_transposed}) {
+    const int transpose        = axis == axis_transposed ? 1 : 0;
+    const std::size_t len      = extents_type{n0, n1, n2}.at(axis);
+    const std::size_t len_half = len / 2 + 1;
+
+    // C2C: without transpose nor crop/pad, the const input is copied into out
+    auto c  = make_complex("c", extents_along(axis, len));
+    auto c2 = make_complex("c2", extents_along(axis, len));
+    check(c, c2, axis, 0, KokkosFFT::Direction::forward, transpose, transpose);
+    // C2C with crop/pad: one buffer for the crop/pad (merged into the
+    // transpose)
+    auto c_crop = make_complex("c_crop", extents_along(axis, len - 1));
+    auto c_pad  = make_complex("c_pad", extents_along(axis, len + 2));
+    check(c, c_crop, axis, len - 1, KokkosFFT::Direction::forward, 1, 1);
+    check(c, c_pad, axis, len + 2, KokkosFFT::Direction::forward, 1, 1);
+
+    // R2C: without transpose nor crop/pad, the const input is copied into
+    // out
+    auto r  = make_real("r", extents_along(axis, len));
+    auto rc = make_complex("rc", extents_along(axis, len_half));
+    check(r, rc, axis, 0, KokkosFFT::Direction::forward, transpose, transpose);
+    auto rc_crop =
+        make_complex("rc_crop", extents_along(axis, (len - 2) / 2 + 1));
+    check(r, rc_crop, axis, len - 2, KokkosFFT::Direction::forward, 1, 1);
+
+    // C2R: the const input needs a buffer, since out is too small
+    check(rc, r, axis, 0, KokkosFFT::Direction::backward, transpose, 1);
+    auto r_pad = make_real("r_pad", extents_along(axis, len + 2));
+    check(rc, r_pad, axis, len + 2, KokkosFFT::Direction::backward, 1, 1);
+
+    // In-place: one buffer with transpose
+    KokkosFFT::Plan plan_inplace(exec, c, c, KokkosFFT::Direction::forward,
+                                 axis);
+    EXPECT_EQ(count_allocations_in_execute(plan_inplace, c, c), transpose);
+  }
+}
 }  // namespace
 
 TYPED_TEST_SUITE(ExecutionSpaceType, execution_spaces);
@@ -972,4 +1177,20 @@ TYPED_TEST(Plans1D, 1DFFT_1DView_overlap) {
   using layout_type = typename TestFixture::layout_type;
 
   test_plan_1dfft_1dview_overlap<float_type, layout_type>();
+}
+
+// Tests for Plans of const input Views
+TYPED_TEST(Plans2D, Const_2DView) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  test_plan_const_input<float_type, layout_type>();
+}
+
+// Tests for the number of buffers allocated by the execution of a Plan
+TYPED_TEST(Plans1D, 1DFFT_batched_3DView_buffers) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  test_plan_buffer_allocations<float_type, layout_type>();
 }

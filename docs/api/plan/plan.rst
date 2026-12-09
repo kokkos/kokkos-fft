@@ -16,6 +16,10 @@ KokkosFFT::Plan
 
    For the FFTW backend (Serial, OpenMP and Threads execution spaces), reusing a plan additionally requires the Views passed to ``execute`` to be at least as aligned as the Views used to create the plan: FFTW plans embed the SIMD alignment of the arrays used at plan creation, and executing a plan created on aligned Views on less-aligned Views is undefined behaviour (it can crash). KokkosFFT checks this at execution time and throws a ``std::runtime_error`` instead. Views freshly allocated by Kokkos are always sufficiently aligned; only Views overlapping the end of a larger allocation (e.g. a shifted 1D subview) can be misaligned. Executing a plan created on misaligned Views on aligned Views is safe and is not rejected. Plans can be created from Views on null data (a plan made before its data is allocated); the null planning arrays are then recorded as aligned, and the plan is later executed on allocated Views. Executing a plan on null Views is rejected and throws.
 
+.. note::
+
+   The FFT library may overwrite the input of a transform, e.g. for complex-to-real transforms, so a non-const input View may be modified by ``execute``. A Plan created with an input View of const values performs the FFT on a copy of the input, which is left unchanged; an in-place Plan with a const input throws a ``std::runtime_error``. See :doc:`Const input<../../intro/using>` for the memory used by the copy.
+
 Examples
 ========
 
