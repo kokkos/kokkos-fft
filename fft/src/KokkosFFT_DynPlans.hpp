@@ -91,7 +91,7 @@ class DynPlan {
   using fft_extents_type = std::vector<std::size_t>;
 
   //! The real value type for normalization
-  using normalization_float_type = double;
+  using normalization_float_type = float_type;
 
   //! The type of extents of input/output views
   using extents_type = shape_type<InViewType::rank()>;
