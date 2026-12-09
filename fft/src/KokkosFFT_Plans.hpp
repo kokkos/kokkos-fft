@@ -78,6 +78,8 @@ class Plan {
       "Plan");
   static_assert(DIM >= 1 && DIM <= KokkosFFT::MAX_FFT_DIM,
                 "Plan: the Rank of FFT axes must be between 1 and MAX_FFT_DIM");
+  static_assert(!std::is_const_v<typename OutViewType::value_type>,
+                "Plan: the value type of OutViewType must not be const");
   static_assert(InViewType::rank() >= DIM,
                 "Plan: View rank must be larger than or equal to the "
                 "Rank of FFT axes");
@@ -112,6 +114,31 @@ class Plan {
 
   //! The type of extents of input/output views
   using extents_type = shape_type<InViewType::rank()>;
+
+  //! Whether the input View has const values. Its data is then never passed
+  //! to the backend library, which may modify its input: the FFT is
+  //! performed on a copy (or a crop/pad or a transpose) of it.
+  static constexpr bool is_const_input =
+      std::is_const_v<typename InViewType::value_type>;
+
+  ///@{
+  //! Types of the internal buffers (allocatable, with non-const values)
+  using ManageableInViewType =
+      typename Impl::manageable_view_type<InViewType>::type;
+  using ManageableOutViewType =
+      typename Impl::manageable_view_type<OutViewType>::type;
+  ///@}
+
+  ///@{
+  //! Types of the unmanaged views, with non-const values, on the data used
+  //! for the FFT (null when the plan is created, the output or a buffer)
+  using UnmanagedInViewType =
+      Kokkos::View<typename InViewType::non_const_data_type, layout_type,
+                   typename InViewType::memory_space, Kokkos::MemoryUnmanaged>;
+  using UnmanagedOutViewType =
+      Kokkos::View<typename OutViewType::non_const_data_type, layout_type,
+                   typename OutViewType::memory_space, Kokkos::MemoryUnmanaged>;
+  ///@}
 
  private:
   //! Execution space
@@ -150,9 +177,10 @@ class Plan {
   ///@}
 
   ///@{
-  //! extents of the input/output views of the FFT on the internal buffer,
-  //! in the transposed order (used only if transpose is needed). The buffer
-  //! holds the complex side of the transform; for R2C (C2R), the input
+  //! extents of the input/output views of the in-place FFT on an internal
+  //! buffer or on the output, in the transposed order (used only if
+  //! transpose is needed, or if the input is const without crop or pad). The
+  //! data holds the complex side of the transform; for R2C (C2R), the input
   //! (output) is a real view on the same data with padded extents
   extents_type m_in_mapped_extents, m_out_mapped_extents;
   ///@}
@@ -212,6 +240,10 @@ class Plan {
                        "the input and output Views overlap partially: they "
                        "must either point to the same data (in-place) or not "
                        "overlap (out-of-place)");
+    KOKKOSFFT_THROW_IF(is_const_input && m_is_inplace,
+                       "In-place transform is not supported with an input "
+                       "View of const values, which would be overwritten. "
+                       "Please use out-of-place transform.");
 
     std::tie(m_map, m_map_inv) = Impl::get_map_axes(in, axes);
     m_is_transpose_needed      = Impl::is_transpose_needed(m_map);
@@ -222,9 +254,13 @@ class Plan {
                        "Please use out-of-place transform.");
 
     Impl::setup<ExecutionSpace, float_type>();
-    if (m_is_transpose_needed) {
-      // The FFT is performed in-place on an internal buffer which holds the
-      // complex side of the transform in the transposed order
+    const bool is_inplace_on_buffer =
+        m_is_transpose_needed || (is_const_input && !m_is_crop_or_pad_needed);
+    if (is_inplace_on_buffer) {
+      // The FFT is performed in-place on data which holds the complex side of
+      // the transform, in the transposed order: an internal buffer, or the
+      // output for a const input of C2C or R2C without transpose. Without
+      // transpose, m_map is the identity.
       constexpr std::size_t rank = InViewType::rank();
       auto non_negative_axes     = Impl::convert_base_int_type<std::size_t>(
           Impl::convert_negative_axes(m_axes, rank));
@@ -247,34 +283,48 @@ class Plan {
         m_in_mapped_extents  = Impl::compute_mapped_extents(m_shape, m_map);
         m_out_mapped_extents = m_in_mapped_extents;
       }
+    }
 
+    if (is_inplace_on_buffer || is_const_input) {
       // Check the extents of in and out as for an out-of-place transform,
-      // since the plan below is in-place on views without data
+      // since the plan below is made on other views
       [[maybe_unused]] auto checked_extents =
           Impl::get_extents(in, out, axes, s, false);
 
-      // The plan is created in-place: FFTW reads the placement from the
-      // pointers, which are both null since the buffer is allocated at
-      // execution. The buffer is aligned like the null pointers.
-      using NullInViewType =
-          Kokkos::View<typename InViewType::non_const_data_type, layout_type,
-                       typename InViewType::memory_space,
-                       Kokkos::MemoryUnmanaged>;
-      using NullOutViewType =
-          Kokkos::View<typename OutViewType::non_const_data_type, layout_type,
-                       typename OutViewType::memory_space,
-                       Kokkos::MemoryUnmanaged>;
-      NullInViewType in_null(
-          static_cast<typename NullInViewType::pointer_type>(nullptr),
+      // FFTW reads the placement from the pointers and records their
+      // alignment, which must be matched by the data at execution. A null
+      // pointer stands for an internal buffer, allocated at execution and
+      // aligned like the null pointer.
+      UnmanagedInViewType in_null(
+          static_cast<typename UnmanagedInViewType::pointer_type>(nullptr),
           Impl::create_layout<layout_type>(m_in_extents));
-      NullOutViewType out_null(
-          static_cast<typename NullOutViewType::pointer_type>(nullptr),
+      UnmanagedOutViewType out_null(
+          static_cast<typename UnmanagedOutViewType::pointer_type>(nullptr),
           Impl::create_layout<layout_type>(m_out_extents));
-      m_fft_extents = Impl::create_plan(exec_space, m_plan, in_null, out_null,
-                                        direction, axes, s, true);
+      if (!is_inplace_on_buffer) {
+        // Const input with crop or pad: out-of-place from the internal buffer
+        // of the crop or pad to out
+        m_fft_extents = Impl::create_plan(exec_space, m_plan, in_null, out,
+                                          direction, axes, s, false);
+      } else if (m_is_transpose_needed || Impl::is_real_v<out_value_type>) {
+        // In-place on an internal buffer: transpose, or const input of C2R
+        // without crop or pad
+        m_fft_extents = Impl::create_plan(exec_space, m_plan, in_null, out_null,
+                                          direction, axes, s, true);
+      } else {
+        // Const input of C2C or R2C: in-place on out, where the input is
+        // copied
+        UnmanagedInViewType in_on_out(
+            reinterpret_cast<in_value_type*>(out.data()),
+            Impl::create_layout<layout_type>(m_in_extents));
+        m_fft_extents = Impl::create_plan(exec_space, m_plan, in_on_out, out,
+                                          direction, axes, s, true);
+      }
     } else {
-      m_fft_extents = Impl::create_plan(exec_space, m_plan, in, out, direction,
-                                        axes, s, m_is_inplace);
+      if constexpr (!is_const_input) {
+        m_fft_extents = Impl::create_plan(exec_space, m_plan, in, out,
+                                          direction, axes, s, m_is_inplace);
+      }
     }
   }
 
@@ -291,24 +341,6 @@ class Plan {
                         KokkosFFT::Normalization::backward) const {
     // sanity check that the plan is consistent with the input/output views
     good(in, out);
-
-    using ManageableInViewType =
-        typename Impl::manageable_view_type<InViewType>::type;
-    using ManageableOutViewType =
-        typename Impl::manageable_view_type<OutViewType>::type;
-
-    ManageableInViewType in_s;
-    InViewType in_tmp;
-    if (m_is_crop_or_pad_needed && !m_is_transpose_needed) {
-      // With transpose, the crop or pad is merged into the transpose below
-      using LayoutType = typename ManageableInViewType::array_layout;
-      in_s             = ManageableInViewType("in_s",
-                                              Impl::create_layout<LayoutType>(m_shape));
-      Impl::crop_or_pad(m_exec_space, in, in_s);
-      in_tmp = in_s;
-    } else {
-      in_tmp = in;
-    }
 
     if (m_is_transpose_needed) {
       using LayoutType = typename ManageableInViewType::array_layout;
@@ -333,7 +365,7 @@ class Plan {
           reinterpret_cast<out_value_type*>(buffer.data()),
           Impl::create_layout<LayoutType>(m_out_mapped_extents));
 
-      InViewType in_padded   = in_tmp;
+      InViewType in_padded   = in;
       OutViewType out_padded = out;
       if (m_is_inplace) {
         // It is ensured that both in_value_type and out_value_type cannot be
@@ -345,9 +377,8 @@ class Plan {
         if constexpr (Impl::is_real_v<in_value_type>) {
           auto in_padded_extents = Impl::compute_padded_extents<in_value_type>(
               m_out_extents, non_negative_axes);
-          in_padded =
-              InViewType(in_tmp.data(),
-                         Impl::create_layout<LayoutType>(in_padded_extents));
+          in_padded = InViewType(
+              in.data(), Impl::create_layout<LayoutType>(in_padded_extents));
         } else if constexpr (Impl::is_real_v<out_value_type>) {
           auto out_padded_extents =
               Impl::compute_padded_extents<out_value_type>(m_in_extents,
@@ -391,9 +422,20 @@ class Plan {
       } else {
         Impl::transpose(m_exec_space, out_T, out_padded, m_map_inv);
       }
+    } else if (m_is_crop_or_pad_needed) {
+      // The crop or pad is merged into the transpose above if needed
+      ManageableInViewType const in_s(
+          "in_s", Impl::create_layout<layout_type>(m_shape));
+      Impl::crop_or_pad(m_exec_space, in, in_s);
+      execute_fft(in_s, out);
+      normalize_output(in_s, out, norm);
     } else {
-      execute_fft(in_tmp, out);
-      normalize_output(in_tmp, out, norm);
+      if constexpr (is_const_input) {
+        execute_const_input(in, out, norm);
+      } else {
+        execute_fft(in, out);
+        normalize_output(in, out, norm);
+      }
     }
   }
 
@@ -412,11 +454,65 @@ class Plan {
   }
 
  private:
+  /// \brief Execute the FFT of a const input without transpose, crop or pad.
+  /// The input is copied into the data of the in-place FFT, since the
+  /// backend may modify its input: into out for C2C and R2C (its real view
+  /// with padded extents for R2C), and into an internal buffer for C2R, whose
+  /// real output is copied into out with the normalization.
+  ///
+  /// \param in [in] Input data, not modified
+  /// \param out [out] Output data
+  /// \param norm [in] How the output is normalized
+  void execute_const_input(const InViewType& in, const OutViewType& out,
+                           KokkosFFT::Normalization norm) const {
+    if constexpr (Impl::is_real_v<out_value_type>) {
+      // C2R: the real output does not fit the complex input
+      ManageableInViewType const buffer(
+          Kokkos::view_alloc(m_exec_space, Kokkos::WithoutInitializing,
+                             "buffer"),
+          Impl::create_layout<layout_type>(m_in_mapped_extents));
+      UnmanagedOutViewType const out_on_buffer(
+          reinterpret_cast<out_value_type*>(buffer.data()),
+          Impl::create_layout<layout_type>(m_out_mapped_extents));
+      Kokkos::deep_copy(m_exec_space, buffer, in);
+      execute_fft(buffer, out_on_buffer);
+
+      // Copy the real output into out, without the padding, with the
+      // normalization
+      constexpr auto indices = std::make_index_sequence<OutViewType::rank()>{};
+      auto [coef, to_normalize] =
+          Impl::get_coefficients<normalization_float_type>(m_direction, norm,
+                                                           m_fft_extents);
+      if (to_normalize) {
+        Impl::crop_or_pad_impl<true>(m_exec_space, out_on_buffer, out, indices,
+                                     coef);
+      } else {
+        Impl::crop_or_pad_impl(m_exec_space, out_on_buffer, out, indices);
+      }
+    } else {
+      // C2C and R2C: the complex output can hold the input (padded for R2C)
+      UnmanagedInViewType const in_on_out(
+          reinterpret_cast<in_value_type*>(out.data()),
+          Impl::create_layout<layout_type>(m_in_mapped_extents));
+      Impl::crop_or_pad(m_exec_space, in, in_on_out);
+      execute_fft(in_on_out, out);
+      Impl::normalize<normalization_float_type>(m_exec_space, out, m_direction,
+                                                norm, m_fft_extents);
+    }
+  }
+
   /// \brief Execute the FFT plan, without normalization
   ///
-  /// \param in [in] Input data
+  /// \tparam FFTInViewType The type of the input view of the FFT
+  /// \tparam FFTOutViewType The type of the output view of the FFT
+  ///
+  /// \param in [in] Input data, which the backend may modify
   /// \param out [out] Output data
-  void execute_fft(const InViewType& in, const OutViewType& out) const {
+  template <typename FFTInViewType, typename FFTOutViewType>
+  void execute_fft(const FFTInViewType& in, const FFTOutViewType& out) const {
+    static_assert(!std::is_const_v<typename FFTInViewType::value_type>,
+                  "execute_fft: the data of a const input must not be passed "
+                  "to the backend, which may modify it");
     auto* idata = reinterpret_cast<
         typename Impl::fft_data_type<execSpace, in_value_type>::type*>(
         in.data());
