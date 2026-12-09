@@ -7,7 +7,7 @@
 Using Kokkos-FFT
 ================
 
-This section describes how to use Kokkos-FFT in practice. 
+This section describes how to use Kokkos-FFT in practice.
 We also explain some tips to use it efficiently.
 
 Brief introduction
@@ -16,7 +16,7 @@ Brief introduction
 Most of the numpy.fft APIs (``numpy.fft.<function_name>``) are available in Kokkos-FFT (``KokkosFFT::<function_name>``) on the Kokkos device.
 In fact, these are the only APIs available in Kokkos-FFT (see :doc:`API reference<../api_reference>` for detail). Kokkos-FFT support 1D to 3D FFT over chosen axes.
 Inside FFT APIs, we first create a FFT plan for a backend FFT library based on the Views and chosen axes.
-Then, we execute the FFT using the created plan on the given Views. Then, we may perform normalization based on the users' choice. 
+Then, we execute the FFT using the created plan on the given Views. Then, we may perform normalization based on the users' choice.
 Finally, we destroy the plan. Depending on the View Layout and chosen axes, we may need transpose operations to make data contiguous.
 In that case, we perform the transpose operations internally which impose overheads in both memory and computations.
 
@@ -31,9 +31,9 @@ We have Standard and Real FFTs as APIs. Standard FFTs can be used for complex to
 Real FFTs perform real to complex transform. As well as ``numpy.fft``, numbers after ``fft`` represents the dimension of FFT.
 For example, ``KokkosFFT::fft2`` performs 2D (potentially batched) FFT in forward direction.
 If the rank of Views is higher than the dimension of FFT, a batched FFT plan is created.
-APIs start from ``i`` represent inverse transforms.  
+APIs start from ``i`` represent inverse transforms.
 For Real FFTs, users have to pay attention to the input and output data types as well as their extents.
-Inconsistent data types are suppressed by compilation errors. If extents are inconsistent, 
+Inconsistent data types are suppressed by compilation errors. If extents are inconsistent,
 it will raise runtime errors (C++ ``std::runtime_error``).
 The following listing shows good and bad examples of Real FFTs.
 
@@ -71,7 +71,7 @@ Supported data types
 Firstly, the input and output Views must have the same LayoutType and rank.
 For the moment, we accept Kokkos Views with some restriction in data types and Layout.
 Here are the list of available types for Views. We recommend to use dynamic allocation for Views,
-since we have not tested with static shaped Views. In addition, we have not tested with non-default 
+since we have not tested with static shaped Views. In addition, we have not tested with non-default
 `Memory Traits <https://kokkos.org/kokkos-core-wiki/ProgrammingGuide/ProgrammingModel.html#memory-traits>`_.
 
 * DataType: ``float``, ``double``, ``Kokkos::complex<float>``, ``Kokkos::complex<double>``
@@ -158,7 +158,7 @@ The following listing shows an example to reuse the FFT plan.
    int axis = -1;
    KokkosFFT::Plan fft_plan(execution_space(), x, x_hat,
                             KokkosFFT::Direction::forward, axis);
-   
+
    // Perform FFTs using fft_plan
    KokkosFFT::execute(fft_plan, x, x_hat);
 
@@ -177,7 +177,7 @@ Axes parameters
 
 As well as ``numpy.fft``, you can specify negative axes to perform FFT over chosen axes, which is not common in C++.
 Actually for FFT APIs, default axes are set as ``{-DIM, -(DIM-1), ...}`` where ``DIM`` is the rank of the FFT dimensions,
-corresponding to the FFTs over last ``DIM`` axes. If we consider that default View layout is C layout (row-major or ``Kokkos::LayoutRight``), 
+corresponding to the FFTs over last ``DIM`` axes. If we consider that default View layout is C layout (row-major or ``Kokkos::LayoutRight``),
 this default axes parameter results in FFTs performed over the contiguous dimensions. For example, ``KokkosFFT::fft2(execution_space(), in, out)`` is equivalent to ``KokkosFFT::fft2(execution_space(), in, out, axis_type<2>({-2, -1}))``.
 Negative axes are counted from the last axis, which is the same as ``numpy.fft``.
 For example, ``-1`` means the last axis, ``-2`` means the second last axis, and so on.
@@ -222,10 +222,10 @@ Inplace transform
 -----------------
 
 Inplace transform is supported in Kokkos-FFT in case reshape (crop or pad) is not needed.
-For standard FFTs, we can just use the same input and output Views. For real FFTs, we need to use a single complex View and make 
+For standard FFTs, we can just use the same input and output Views. For real FFTs, we need to use a single complex View and make
 an unmanaged View which is an alias to the complex View. In addition, we need to pay attention to the extents of a real View,
-which should define the shape of the transform, not the reinterpreted shape of the complex View (see :doc:`minimum working example<../samples/08_inplace_FFT>`). 
-The following listing shows examples of inplace transforms. 
+which should define the shape of the transform, not the reinterpreted shape of the complex View (see :doc:`minimum working example<../samples/08_inplace_FFT>`).
+The following listing shows examples of inplace transforms.
 
 .. code-block:: C++
 
@@ -265,7 +265,7 @@ The following listing shows examples of inplace transforms.
    axes_type axes  = {-2, -1};
    KokkosFFT::Plan irfft2_plan(execution_space(), xc2r, xc2r_hat,
                                KokkosFFT::Direction::backward, axes);
-   
+
    // Perform the complex to real transform
    // [Important] You must use xc2r_hat to define the FFT shape correctly
    KokkosFFT::execute(irfft2_plan, xc2r, xc2r_hat);
