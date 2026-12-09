@@ -105,7 +105,7 @@ class Plan {
   using fft_extents_type = std::vector<std::size_t>;
 
   //! The real value type for normalization
-  using normalization_float_type = double;
+  using normalization_float_type = float_type;
 
   //! The type of map for transpose
   using map_type = axis_type<InViewType::rank()>;
@@ -298,10 +298,21 @@ class Plan {
       } else {
         Impl::transpose(m_exec_space, in_padded, in_T, m_map);
       }
-      execute_fft(in_T, out_T, norm);
-      Impl::transpose(m_exec_space, out_T, out_padded, m_map_inv);
+      execute_fft(in_T, out_T);
+
+      // Normalization is fused into the transpose back to the original order
+      auto [coef, to_normalize] =
+          Impl::get_coefficients<normalization_float_type>(m_direction, norm,
+                                                           m_fft_extents);
+      if (to_normalize) {
+        Impl::transpose<false, true>(m_exec_space, out_T, out_padded, m_map_inv,
+                                     coef);
+      } else {
+        Impl::transpose(m_exec_space, out_T, out_padded, m_map_inv);
+      }
     } else {
-      execute_fft(in_tmp, out, norm);
+      execute_fft(in_tmp, out);
+      normalize_output(in_tmp, out, norm);
     }
   }
 
@@ -320,8 +331,11 @@ class Plan {
   }
 
  private:
-  void execute_fft(const InViewType& in, const OutViewType& out,
-                   KokkosFFT::Normalization norm) const {
+  /// \brief Execute the FFT plan, without normalization
+  ///
+  /// \param in [in] Input data
+  /// \param out [out] Output data
+  void execute_fft(const InViewType& in, const OutViewType& out) const {
     auto* idata = reinterpret_cast<
         typename Impl::fft_data_type<execSpace, in_value_type>::type*>(
         in.data());
@@ -329,10 +343,19 @@ class Plan {
         typename Impl::fft_data_type<execSpace, out_value_type>::type*>(
         out.data());
     Impl::exec_plan(*m_plan, idata, odata, m_direction);
+  }
 
+  /// \brief Normalize the output of the FFT when no transpose is needed
+  /// (otherwise the normalization is fused into the transpose)
+  ///
+  /// \param in [in] Input data
+  /// \param out [in,out] Output data
+  /// \param norm [in] How the output is normalized
+  void normalize_output(const InViewType& in, const OutViewType& out,
+                        KokkosFFT::Normalization norm) const {
     if constexpr (Impl::is_complex_v<in_value_type> &&
                   Impl::is_real_v<out_value_type>) {
-      if (m_is_inplace && !m_is_transpose_needed) {
+      if (m_is_inplace) {
         // For the in-place Complex to Real transform, the output must be
         // reshaped to fit the original size (in.size() * 2) for correct
         // normalization
