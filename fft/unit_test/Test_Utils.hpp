@@ -5,8 +5,20 @@
 #ifndef TEST_UTILS_HPP
 #define TEST_UTILS_HPP
 
-#include <Kokkos_Core.hpp>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <iomanip>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+#include <gtest/gtest.h>
+#include <Kokkos_Core.hpp>
+#include "KokkosFFT_Common_Types.hpp"
+#include "KokkosFFT_Layout.hpp"
+#include "KokkosFFT_Traits.hpp"
+#include "KokkosFFT_Testing_Allclose.hpp"
 
 // Internal linkage: nvcc keeps the host-side state of an extended
 // __host__ __device__ lambda per translation unit, so these helpers must not
@@ -39,6 +51,234 @@ void display(ViewType& a) {
     std::cout << label + "[" << i << "]: " << i << ", " << data[i] << std::endl;
   }
   std::cout << std::resetiosflags(std::ios_base::floatfield);
+}
+
+/// \brief A View of any rank from its extents
+///
+/// \tparam ValueType: The value type of the View (e.g. double)
+/// \tparam LayoutType: Kokkos::LayoutLeft or Kokkos::LayoutRight
+/// \tparam ExecutionSpace: The execution space of the View
+///
+/// \param label [in]: Label of the View
+/// \param extents [in]: Extents of the View; its size is the rank
+template <typename ValueType, typename LayoutType, typename ExecutionSpace,
+          std::size_t Rank>
+auto make_view(const std::string& label,
+               const std::array<std::size_t, Rank>& extents) {
+  using data_type = KokkosFFT::Impl::add_pointer_n_t<ValueType, Rank>;
+  using view_type = Kokkos::View<data_type, LayoutType, ExecutionSpace>;
+  return view_type(label, KokkosFFT::Impl::create_layout<LayoutType>(extents));
+}
+
+/// \brief All the axes of a DIM-dimensional FFT on a View of rank Rank
+///
+/// Each element has DIM distinct axes in [0, Rank). The elements are in
+/// lexicographic order, which is the order of nested loops over the axes
+/// that skip repeated axes. There are Rank! / (Rank - DIM)! elements.
+template <std::size_t DIM, std::size_t Rank>
+std::vector<KokkosFFT::axis_type<DIM>> ordered_axes() {
+  static_assert(DIM >= 1 && DIM <= Rank,
+                "ordered_axes: DIM must be in [1, Rank]");
+  std::vector<KokkosFFT::axis_type<DIM>> all_axes;
+  KokkosFFT::axis_type<DIM> axes = {};
+  // Odometer over [0, Rank)^DIM, the last axis running fastest
+  while (true) {
+    bool distinct = true;
+    for (std::size_t i = 0; i < DIM; i++) {
+      for (std::size_t j = 0; j < i; j++) {
+        if (axes.at(i) == axes.at(j)) distinct = false;
+      }
+    }
+    if (distinct) all_axes.push_back(axes);
+
+    std::size_t pos = DIM;
+    while (pos > 0) {
+      --pos;
+      if (++axes.at(pos) < static_cast<int>(Rank)) break;
+      axes.at(pos) = 0;
+      if (pos == 0) return all_axes;
+    }
+  }
+}
+
+/// \brief The same axes counted from the end, e.g. {0, 2} -> {-3, -1} for
+/// a View of rank 3
+///
+/// \param axes [in]: Axes in [0, rank)
+/// \param rank [in]: Rank of the View
+template <std::size_t DIM>
+KokkosFFT::axis_type<DIM> negative(const KokkosFFT::axis_type<DIM>& axes,
+                                   std::size_t rank) {
+  KokkosFFT::axis_type<DIM> negative_axes = {};
+  for (std::size_t i = 0; i < DIM; i++) {
+    negative_axes.at(i) = axes.at(i) - static_cast<int>(rank);
+  }
+  return negative_axes;
+}
+
+/// \brief An axis in [-rank, rank) as an index in [0, rank)
+inline std::size_t non_negative_axis(int axis, std::size_t rank) {
+  const int irank = static_cast<int>(rank);
+  if (axis < -irank || axis >= irank) {
+    throw std::invalid_argument("non_negative_axis: axis out of range");
+  }
+  return static_cast<std::size_t>(axis < 0 ? axis + irank : axis);
+}
+
+/// \brief All the crop/pad offsets in {-1, 0, 1}^DIM, the last one running
+/// fastest (the order of the nested loops over i0, i1, ...)
+template <std::size_t DIM>
+std::vector<std::array<int, DIM>> crop_pad_offsets() {
+  std::vector<std::array<int, DIM>> all_offsets;
+  std::array<int, DIM> offsets;
+  offsets.fill(-1);
+  while (true) {
+    all_offsets.push_back(offsets);
+    std::size_t pos = DIM;
+    while (pos > 0) {
+      --pos;
+      if (++offsets.at(pos) <= 1) break;
+      offsets.at(pos) = -1;
+      if (pos == 0) return all_offsets;
+    }
+  }
+}
+
+/// \brief Extents after crop (offset < 0) or pad (offset > 0) along axes
+///
+/// \param extents [in]: Extents of the View
+/// \param axes [in]: Axes in [-Rank, Rank)
+/// \param offsets [in]: Change of the extent along each axis
+template <std::size_t Rank, std::size_t DIM>
+std::array<std::size_t, Rank> modified_extents(
+    std::array<std::size_t, Rank> extents,
+    const KokkosFFT::axis_type<DIM>& axes,
+    const std::array<int, DIM>& offsets) {
+  for (std::size_t i = 0; i < DIM; i++) {
+    const auto axis = non_negative_axis(axes.at(i), Rank);
+    const auto new_extent =
+        static_cast<long long>(extents.at(axis)) + offsets.at(i);
+    if (new_extent <= 0) {
+      throw std::invalid_argument("modified_extents: extent must be positive");
+    }
+    extents.at(axis) = static_cast<std::size_t>(new_extent);
+  }
+  return extents;
+}
+
+/// \brief Extents of the complex side of an R2C/C2R transform: n / 2 + 1
+/// along the last transformed axis
+///
+/// \param extents [in]: Extents of the real View
+/// \param axes [in]: Axes in [-Rank, Rank)
+template <std::size_t Rank, std::size_t DIM>
+std::array<std::size_t, Rank> r2c_extents(
+    std::array<std::size_t, Rank> extents,
+    const KokkosFFT::axis_type<DIM>& axes) {
+  const auto axis  = non_negative_axis(axes.back(), Rank);
+  extents.at(axis) = extents.at(axis) / 2 + 1;
+  return extents;
+}
+
+/// \brief The extents along axes, i.e. the shape argument (s) of the
+/// transforms
+template <std::size_t Rank, std::size_t DIM>
+KokkosFFT::shape_type<DIM> extents_along(
+    const std::array<std::size_t, Rank>& extents,
+    const KokkosFFT::axis_type<DIM>& axes) {
+  KokkosFFT::shape_type<DIM> shape = {};
+  for (std::size_t i = 0; i < DIM; i++) {
+    shape.at(i) = extents.at(non_negative_axis(axes.at(i), Rank));
+  }
+  return shape;
+}
+
+/// \brief The View type with the same template arguments as ViewType but
+/// const values (ViewType::const_type spells them differently)
+template <typename ViewType>
+struct with_const_values;
+
+template <typename DataType, typename... Properties>
+struct with_const_values<Kokkos::View<DataType, Properties...>> {
+  using type = Kokkos::View<
+      typename Kokkos::View<DataType, Properties...>::const_data_type,
+      Properties...>;
+};
+
+/// \brief The View itself, or the same View with const values
+///
+/// This is the only place where the constness of the input of a test is
+/// decided.
+template <bool IsConst, typename ViewType>
+auto as_input(const ViewType& view) {
+  if constexpr (IsConst) {
+    return typename with_const_values<ViewType>::type(view);
+  } else {
+    return view;
+  }
+}
+
+/// \brief Keeps a copy of an input View to check that a transform with const
+/// input does not change it
+///
+/// For non-const input, the transform may overwrite the input, so
+/// check_unchanged does nothing; restore copies the original values back.
+template <typename ViewType>
+class InputGuard {
+  using copy_type = typename ViewType::non_const_type;
+  static constexpr bool is_const_input =
+      std::is_const_v<typename ViewType::value_type>;
+
+  ViewType m_in;
+  copy_type m_copy;
+
+ public:
+  explicit InputGuard(const ViewType& in)
+      : m_in(in),
+        m_copy(Kokkos::view_alloc(std::string(in.label()) + "_copy",
+                                  Kokkos::WithoutInitializing),
+               in.layout()) {
+    Kokkos::deep_copy(m_copy, m_in);
+  }
+
+  /// \brief For const input, expect the input to be unchanged
+  void check_unchanged() const {
+    if constexpr (is_const_input) {
+      KOKKOSFFT_EXPECT_ALLCLOSE(m_in, m_copy, 0.0, 0.0);
+    }
+  }
+
+  /// \brief For non-const input, copy the original values back
+  void restore() const {
+    if constexpr (!is_const_input) {
+      Kokkos::deep_copy(m_in, m_copy);
+    }
+  }
+
+  /// \brief The original values of the input
+  const copy_type& original() const { return m_copy; }
+};
+
+/// \brief The factor that turns the result of a transform with
+/// normalization norm into the unnormalized result
+///
+/// \param norm [in]: Normalization given to the transform
+/// \param n [in]: Number of points of the transform (the product of the
+/// logical extents along the transformed axes)
+/// \param direction [in]: Direction of the transform
+template <typename T>
+T scale_for(KokkosFFT::Normalization norm, std::size_t n,
+            KokkosFFT::Direction direction) {
+  const T tn = static_cast<T>(n);
+  switch (norm) {
+    case KokkosFFT::Normalization::forward:
+      return direction == KokkosFFT::Direction::forward ? tn : T(1);
+    case KokkosFFT::Normalization::backward:
+      return direction == KokkosFFT::Direction::backward ? tn : T(1);
+    case KokkosFFT::Normalization::ortho: return Kokkos::sqrt(tn);
+    case KokkosFFT::Normalization::none: return T(1);
+  }
+  throw std::invalid_argument("scale_for: unknown normalization");
 }
 
 /// \brief Kokkos equivalent of fft1 with numpy
@@ -136,6 +376,65 @@ void ifft1(const ExecutionSpace& exec, const ViewType& in,
 
         out(j) = sum;
       });
+}
+
+/// \brief Unnormalized reference DFT of in along axis, with fft1 or ifft1 on
+/// each 1D subview along axis
+///
+/// \tparam ViewType: Complex View of rank 1, 2 or 3; in and out have the
+/// same type and extents
+///
+/// \param in [in]: Input View
+/// \param out [out]: Output View
+/// \param axis [in]: Axis in [-rank, rank)
+/// \param direction [in]: forward (fft1) or backward (ifft1)
+template <typename ExecutionSpace, typename ViewType>
+void reference_fft_along(const ExecutionSpace& exec, const ViewType& in,
+                         const ViewType& out, int axis,
+                         KokkosFFT::Direction direction) {
+  constexpr std::size_t rank = ViewType::rank();
+  static_assert(rank >= 1 && rank <= 3,
+                "reference_fft_along: rank must be 1, 2 or 3");
+  for (std::size_t r = 0; r < rank; r++) {
+    if (in.extent(r) != out.extent(r)) {
+      throw std::invalid_argument(
+          "reference_fft_along: in and out must have the same extents");
+    }
+  }
+  auto dft = [&](const auto& sub_in, const auto& sub_out) {
+    if (direction == KokkosFFT::Direction::forward) {
+      fft1(exec, sub_in, sub_out);
+    } else {
+      ifft1(exec, sub_in, sub_out);
+    }
+  };
+
+  const auto a   = non_negative_axis(axis, rank);
+  const auto all = Kokkos::ALL;
+  if constexpr (rank == 1) {
+    dft(in, out);
+  } else if constexpr (rank == 2) {
+    const std::size_t n_other = in.extent(1 - a);
+    for (std::size_t i = 0; i < n_other; i++) {
+      if (a == 0) {
+        dft(Kokkos::subview(in, all, i), Kokkos::subview(out, all, i));
+      } else {
+        dft(Kokkos::subview(in, i, all), Kokkos::subview(out, i, all));
+      }
+    }
+  } else {
+    for (std::size_t i = 0; i < in.extent(a == 0 ? 1 : 0); i++) {
+      for (std::size_t j = 0; j < in.extent(a == 2 ? 1 : 2); j++) {
+        if (a == 0) {
+          dft(Kokkos::subview(in, all, i, j), Kokkos::subview(out, all, i, j));
+        } else if (a == 1) {
+          dft(Kokkos::subview(in, i, all, j), Kokkos::subview(out, i, all, j));
+        } else {
+          dft(Kokkos::subview(in, i, j, all), Kokkos::subview(out, i, j, all));
+        }
+      }
+    }
+  }
 }
 
 }  // namespace
