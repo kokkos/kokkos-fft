@@ -12,6 +12,7 @@
 #include "KokkosFFT_Testing_AlmostEqual.hpp"
 #include "KokkosFFT_Testing_CountErrors.hpp"
 #include "KokkosFFT_Testing_PrintErrors.hpp"
+#include "KokkosFFT_Testing_PrintView.hpp"
 
 namespace KokkosFFT {
 namespace Testing {
