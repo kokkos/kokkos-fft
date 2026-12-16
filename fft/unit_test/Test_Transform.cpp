@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <Kokkos_Random.hpp>
 #include "KokkosFFT_Transform.hpp"
+#include "KokkosFFT_Testing_Allclose.hpp"
 #include "Test_Utils.hpp"
 
 namespace {
@@ -77,8 +78,8 @@ void test_fft1_identity(T atol = 1.0e-12) {
     KokkosFFT::rfft(exec, ar, ar_hat);
     KokkosFFT::irfft(exec, ar_hat, inv_ar_hat);
 
-    EXPECT_TRUE(allclose(exec, inv_a_hat, a_ref, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, inv_ar_hat, ar_ref, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_a_hat, a_ref, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_ar_hat, ar_ref, 1.e-5, atol);
     exec.fence();
   }
 }
@@ -117,8 +118,8 @@ void test_fft1_identity_inplace(T atol = 1.0e-12) {
 
     exec.fence();
 
-    EXPECT_TRUE(allclose(exec, inv_a_hat, a_ref, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, inv_ar_hat, ar_ref, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_a_hat, a_ref, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_ar_hat, ar_ref, 1.e-5, atol);
 
     // Create a plan for inplace transform
     Kokkos::deep_copy(a_ref, a);
@@ -141,8 +142,8 @@ void test_fft1_identity_inplace(T atol = 1.0e-12) {
                                KokkosFFT::Direction::backward, axis);
     KokkosFFT::execute(irfft_plan, ar_hat, inv_ar_hat);
 
-    EXPECT_TRUE(allclose(exec, inv_a_hat, a_ref, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, inv_ar_hat, ar_ref, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_a_hat, a_ref, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_ar_hat, ar_ref, 1.e-5, atol);
 
     // inplace Plan cannot be reused for out-of-place case
     ComplexView1DType a_hat_out("a_hat_out", i),
@@ -206,8 +207,8 @@ void test_fft1_identity_reuse_plan(T atol = 1.0e-12) {
     KokkosFFT::execute(irfft_plan, ar_hat, inv_ar_hat);
     exec.fence();
 
-    EXPECT_TRUE(allclose(exec, inv_a_hat, a_ref, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, inv_ar_hat, ar_ref, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_a_hat, a_ref, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_ar_hat, ar_ref, 1.e-5, atol);
     exec.fence();
   }
 
@@ -327,10 +328,10 @@ void test_fft1_1dfft_1dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(len)));
   multiply(exec, out_f, static_cast<T>(len));
 
-  EXPECT_TRUE(allclose(exec, out, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, ref, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, ref, 1.e-5, 1.e-6);
   exec.fence();
 
   // For analytical tests
@@ -349,7 +350,7 @@ void test_fft1_1dfft_1dview() {
   Kokkos::deep_copy(ref_signal, h_ref_signal);
 
   KokkosFFT::fft(exec, signal, signal_out);
-  EXPECT_TRUE(allclose(exec, signal_out, ref_signal, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(signal_out, ref_signal, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -380,10 +381,10 @@ void test_fft1_1difft_1dview() {
   multiply(exec, out_b, static_cast<T>(len));
   multiply(exec, out, static_cast<T>(len));
 
-  EXPECT_TRUE(allclose(exec, out, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, ref, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, ref, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -451,28 +452,37 @@ void test_fft1_1dhfft_1dview() {
   KokkosFFT::fft(exec, x, ref);
   Kokkos::deep_copy(x_herm, x_herm_ref);
 
+  // The FFT of a Hermitian signal is real: compare hfft against its real part
+  RealView1DType ref_real("ref_real", len);
+  auto h_ref = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), ref);
+  auto h_ref_real = Kokkos::create_mirror_view(ref_real);
+  for (int i = 0; i < len; i++) {
+    h_ref_real(i) = h_ref(i).real();
+  }
+  Kokkos::deep_copy(ref_real, h_ref_real);
+
   // Testing for const Views
   ConstComplexView1DType x_herm_const = x_herm;
 
   // Check if the input is unchanged
   T eps = std::numeric_limits<T>::epsilon() * 10;
   KokkosFFT::hfft(exec, x_herm_const, out);
-  EXPECT_TRUE(allclose(exec, x_herm_const, x_herm_ref, eps, eps));
+  KOKKOSFFT_ASSERT_ALLCLOSE(x_herm_const, x_herm_ref, eps, eps);
   KokkosFFT::hfft(exec, x_herm_const, out_b,
                   KokkosFFT::Normalization::backward);
-  EXPECT_TRUE(allclose(exec, x_herm_const, x_herm_ref, eps, eps));
+  KOKKOSFFT_ASSERT_ALLCLOSE(x_herm_const, x_herm_ref, eps, eps);
   KokkosFFT::hfft(exec, x_herm_const, out_o, KokkosFFT::Normalization::ortho);
-  EXPECT_TRUE(allclose(exec, x_herm_const, x_herm_ref, eps, eps));
+  KOKKOSFFT_ASSERT_ALLCLOSE(x_herm_const, x_herm_ref, eps, eps);
   KokkosFFT::hfft(exec, x_herm_const, out_f, KokkosFFT::Normalization::forward);
-  EXPECT_TRUE(allclose(exec, x_herm_const, x_herm_ref, eps, eps));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_herm_const, x_herm_ref, eps, eps);
 
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(len)));
   multiply(exec, out_f, static_cast<T>(len));
 
-  EXPECT_TRUE(allclose(exec, out, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, ref_real, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out, 1.e-5, 1.e-6);
 
   // Testing for non-const Views, input can be overwritten
   KokkosFFT::hfft(exec, x_herm, out);
@@ -489,15 +499,15 @@ void test_fft1_1dhfft_1dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(len)));
   multiply(exec, out_f, static_cast<T>(len));
 
-  EXPECT_TRUE(allclose(exec, out, ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, ref_real, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out, 1.e-5, 1.e-6);
   exec.fence();
 
   // Analytical tests
   KokkosFFT::hfft(exec, signal, signal_out);
-  EXPECT_TRUE(allclose(exec, signal_out, ref_signal, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(signal_out, ref_signal, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -550,10 +560,10 @@ void test_fft1_1dihfft_1dview() {
   KokkosFFT::hfft(exec, x_herm, out1_f, KokkosFFT::Normalization::forward);
   KokkosFFT::ihfft(exec, out1_f, out2_f, KokkosFFT::Normalization::forward);
 
-  EXPECT_TRUE(allclose(exec, out2, x_herm_ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out2_b, x_herm_ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out2_o, x_herm_ref, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out2_f, x_herm_ref, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out2, x_herm_ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out2_b, x_herm_ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out2_o, x_herm_ref, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out2_f, x_herm_ref, 1.e-5, 1.e-6);
 }
 
 template <typename T, typename LayoutType>
@@ -603,9 +613,9 @@ void test_fft1_shape(T atol = 1.0e-12) {
     multiply(exec, outr_o, Kokkos::sqrt(static_cast<T>(shape)));
     multiply(exec, outr_f, static_cast<T>(shape));
 
-    EXPECT_TRUE(allclose(exec, outr_b, outr, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, outr_o, outr, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, outr_f, outr, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(outr_b, outr, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(outr_o, outr, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(outr_f, outr, 1.e-5, atol);
 
     // Complex to real
     RealView1DType out("out", shape), out_b("out_b", shape),
@@ -629,9 +639,9 @@ void test_fft1_shape(T atol = 1.0e-12) {
     multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(shape)));
     multiply(exec, out_b, static_cast<T>(shape));
 
-    EXPECT_TRUE(allclose(exec, out_b, out, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, out_o, out, 1.e-5, atol));
-    EXPECT_TRUE(allclose(exec, out_f, out, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out, 1.e-5, atol);
+    KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out, 1.e-5, atol);
     exec.fence();
   }
 }
@@ -677,11 +687,11 @@ void test_fft1_1dfft_2dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis0, KokkosFFT::Normalization::backward,
                  /*axis=*/0);
-  EXPECT_TRUE(allclose(exec, out_axis0, ref_out_axis0, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis0, ref_out_axis0, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis0, x_axis0, KokkosFFT::Normalization::backward,
                   /*axis=*/0);
-  EXPECT_TRUE(allclose(exec, x_axis0, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis0, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis0, KokkosFFT::Normalization::backward,
@@ -689,7 +699,7 @@ void test_fft1_1dfft_2dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis0, xr_axis0,
                    KokkosFFT::Normalization::backward, /*axis=*/0);
 
-  EXPECT_TRUE(allclose(exec, xr_axis0, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis0, ref_xr, 1.e-5, atol);
   exec.fence();
 
   // Recover input from reference
@@ -706,11 +716,11 @@ void test_fft1_1dfft_2dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis1, KokkosFFT::Normalization::backward,
                  /*axis=*/1);
-  EXPECT_TRUE(allclose(exec, out_axis1, ref_out_axis1, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis1, ref_out_axis1, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis1, x_axis1, KokkosFFT::Normalization::backward,
                   /*axis=*/1);
-  EXPECT_TRUE(allclose(exec, x_axis1, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis1, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis1, KokkosFFT::Normalization::backward,
@@ -718,7 +728,7 @@ void test_fft1_1dfft_2dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis1, xr_axis1,
                    KokkosFFT::Normalization::backward, /*axis=*/1);
 
-  EXPECT_TRUE(allclose(exec, xr_axis1, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis1, ref_xr, 1.e-5, atol);
 }
 
 template <typename T, typename LayoutType>
@@ -769,11 +779,11 @@ void test_fft1_1dfft_3dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis0, KokkosFFT::Normalization::backward,
                  /*axis=*/0);
-  EXPECT_TRUE(allclose(exec, out_axis0, ref_out_axis0, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis0, ref_out_axis0, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis0, x_axis0, KokkosFFT::Normalization::backward,
                   /*axis=*/0);
-  EXPECT_TRUE(allclose(exec, x_axis0, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis0, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis0, KokkosFFT::Normalization::backward,
@@ -781,7 +791,7 @@ void test_fft1_1dfft_3dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis0, xr_axis0,
                    KokkosFFT::Normalization::backward, /*axis=*/0);
 
-  EXPECT_TRUE(allclose(exec, xr_axis0, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis0, ref_xr, 1.e-5, atol);
   exec.fence();
 
   // Recover input from reference
@@ -800,11 +810,11 @@ void test_fft1_1dfft_3dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis1, KokkosFFT::Normalization::backward,
                  /*axis=*/1);
-  EXPECT_TRUE(allclose(exec, out_axis1, ref_out_axis1, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis1, ref_out_axis1, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis1, x_axis1, KokkosFFT::Normalization::backward,
                   /*axis=*/1);
-  EXPECT_TRUE(allclose(exec, x_axis1, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis1, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis1, KokkosFFT::Normalization::backward,
@@ -812,7 +822,7 @@ void test_fft1_1dfft_3dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis1, xr_axis1,
                    KokkosFFT::Normalization::backward, /*axis=*/1);
 
-  EXPECT_TRUE(allclose(exec, xr_axis1, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis1, ref_xr, 1.e-5, atol);
   exec.fence();
 
   // Recover input from reference
@@ -831,11 +841,11 @@ void test_fft1_1dfft_3dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis2, KokkosFFT::Normalization::backward,
                  /*axis=*/2);
-  EXPECT_TRUE(allclose(exec, out_axis2, ref_out_axis2, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis2, ref_out_axis2, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis2, x_axis2, KokkosFFT::Normalization::backward,
                   /*axis=*/2);
-  EXPECT_TRUE(allclose(exec, x_axis2, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis2, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis2, KokkosFFT::Normalization::backward,
@@ -843,7 +853,7 @@ void test_fft1_1dfft_3dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis2, xr_axis2,
                    KokkosFFT::Normalization::backward, /*axis=*/2);
 
-  EXPECT_TRUE(allclose(exec, xr_axis2, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis2, ref_xr, 1.e-5, atol);
   exec.fence();
 }
 
@@ -903,11 +913,11 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis0, KokkosFFT::Normalization::backward,
                  /*axis=*/0);
-  EXPECT_TRUE(allclose(exec, out_axis0, ref_out_axis0, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis0, ref_out_axis0, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis0, x_axis0, KokkosFFT::Normalization::backward,
                   /*axis=*/0);
-  EXPECT_TRUE(allclose(exec, x_axis0, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis0, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis0, KokkosFFT::Normalization::backward,
@@ -915,7 +925,7 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis0, xr_axis0,
                    KokkosFFT::Normalization::backward, /*axis=*/0);
 
-  EXPECT_TRUE(allclose(exec, xr_axis0, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis0, ref_xr, 1.e-5, atol);
   exec.fence();
 
   // Recover input from reference
@@ -936,11 +946,11 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis1, KokkosFFT::Normalization::backward,
                  /*axis=*/1);
-  EXPECT_TRUE(allclose(exec, out_axis1, ref_out_axis1, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis1, ref_out_axis1, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis1, x_axis1, KokkosFFT::Normalization::backward,
                   /*axis=*/1);
-  EXPECT_TRUE(allclose(exec, x_axis1, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis1, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis1, KokkosFFT::Normalization::backward,
@@ -948,7 +958,7 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis1, xr_axis1,
                    KokkosFFT::Normalization::backward, /*axis=*/1);
 
-  EXPECT_TRUE(allclose(exec, xr_axis1, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis1, ref_xr, 1.e-5, atol);
 
   // Recover input from reference
   Kokkos::deep_copy(x, ref_x);
@@ -968,11 +978,11 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis2, KokkosFFT::Normalization::backward,
                  /*axis=*/2);
-  EXPECT_TRUE(allclose(exec, out_axis2, ref_out_axis2, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis2, ref_out_axis2, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis2, x_axis2, KokkosFFT::Normalization::backward,
                   /*axis=*/2);
-  EXPECT_TRUE(allclose(exec, x_axis2, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis2, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis2, KokkosFFT::Normalization::backward,
@@ -980,7 +990,7 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis2, xr_axis2,
                    KokkosFFT::Normalization::backward, /*axis=*/2);
 
-  EXPECT_TRUE(allclose(exec, xr_axis2, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis2, ref_xr, 1.e-5, atol);
   exec.fence();
 
   // Recover input from reference
@@ -1001,11 +1011,11 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
 
   KokkosFFT::fft(exec, x, out_axis3, KokkosFFT::Normalization::backward,
                  /*axis=*/3);
-  EXPECT_TRUE(allclose(exec, out_axis3, ref_out_axis3, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_axis3, ref_out_axis3, 1.e-5, atol);
 
   KokkosFFT::ifft(exec, out_axis3, x_axis3, KokkosFFT::Normalization::backward,
                   /*axis=*/3);
-  EXPECT_TRUE(allclose(exec, x_axis3, ref_x, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_axis3, ref_x, 1.e-5, atol);
 
   // Simple identity tests for r2c and c2r transforms
   KokkosFFT::rfft(exec, xr, outr_axis3, KokkosFFT::Normalization::backward,
@@ -1013,7 +1023,7 @@ void test_fft1_1dfft_4dview(T atol = 1.e-12) {
   KokkosFFT::irfft(exec, outr_axis3, xr_axis3,
                    KokkosFFT::Normalization::backward, /*axis=*/3);
 
-  EXPECT_TRUE(allclose(exec, xr_axis3, ref_xr, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_axis3, ref_xr, 1.e-5, atol);
   exec.fence();
 }
 
@@ -1060,7 +1070,7 @@ void test_fft1_1dfft_5dview(T atol = 1.e-12) {
                      n_new);
       KokkosFFT::ifft(exec, x_hat, inv_x_hat,
                       KokkosFFT::Normalization::backward, axis, n_new);
-      EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
       // Simple identity tests for r2c and c2r transforms
       KokkosFFT::rfft(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -1068,7 +1078,7 @@ void test_fft1_1dfft_5dview(T atol = 1.e-12) {
       KokkosFFT::irfft(exec, xr_hat, inv_xr_hat,
                        KokkosFFT::Normalization::backward, axis, n_new);
 
-      EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
       exec.fence();
     }
   }
@@ -1117,7 +1127,7 @@ void test_fft1_1dfft_6dview(T atol = 1.e-12) {
                      n_new);
       KokkosFFT::ifft(exec, x_hat, inv_x_hat,
                       KokkosFFT::Normalization::backward, axis, n_new);
-      EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
       // Simple identity tests for r2c and c2r transforms
       KokkosFFT::rfft(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -1125,7 +1135,7 @@ void test_fft1_1dfft_6dview(T atol = 1.e-12) {
       KokkosFFT::irfft(exec, xr_hat, inv_xr_hat,
                        KokkosFFT::Normalization::backward, axis, n_new);
 
-      EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
       exec.fence();
     }
   }
@@ -1174,7 +1184,7 @@ void test_fft1_1dfft_7dview(T atol = 1.e-12) {
                      n_new);
       KokkosFFT::ifft(exec, x_hat, inv_x_hat,
                       KokkosFFT::Normalization::backward, axis, n_new);
-      EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
       // Simple identity tests for r2c and c2r transforms
       KokkosFFT::rfft(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -1182,7 +1192,7 @@ void test_fft1_1dfft_7dview(T atol = 1.e-12) {
       KokkosFFT::irfft(exec, xr_hat, inv_xr_hat,
                        KokkosFFT::Normalization::backward, axis, n_new);
 
-      EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
       exec.fence();
     }
   }
@@ -1232,7 +1242,7 @@ void test_fft1_1dfft_8dview(T atol = 1.e-12) {
                      n_new);
       KokkosFFT::ifft(exec, x_hat, inv_x_hat,
                       KokkosFFT::Normalization::backward, axis, n_new);
-      EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
       // Simple identity tests for r2c and c2r transforms
       KokkosFFT::rfft(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -1240,7 +1250,7 @@ void test_fft1_1dfft_8dview(T atol = 1.e-12) {
       KokkosFFT::irfft(exec, xr_hat, inv_xr_hat,
                        KokkosFFT::Normalization::backward, axis, n_new);
 
-      EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
       exec.fence();
     }
   }
@@ -1279,10 +1289,10 @@ void test_fft2_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   using axes_type = KokkosFFT::axis_type<2>;
@@ -1297,10 +1307,10 @@ void test_fft2_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // np.fft2(axes=(-1, -2)) is identical to np.fft(np.fft(x, axis=0), axis=1)
   axes_type axes10 = {-1, -2};
@@ -1317,9 +1327,9 @@ void test_fft2_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans np.fft2(axes=(-1, -2))
   KokkosFFT::Plan fft2_plan_axes10(exec, x, out, KokkosFFT::Direction::forward,
@@ -1335,9 +1345,9 @@ void test_fft2_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   exec.fence();
 }
@@ -1374,10 +1384,10 @@ void test_fft2_2difft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   using axes_type = KokkosFFT::axis_type<2>;
@@ -1393,10 +1403,10 @@ void test_fft2_2difft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // np.ifft2(axes=(-1, -2)) is identical to np.ifft(np.ifft(x, axis=0), axis=1)
   axes_type axes10 = {-1, -2};
@@ -1412,9 +1422,9 @@ void test_fft2_2difft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   KokkosFFT::Plan ifft2_plan_axes10(exec, x, out,
                                     KokkosFFT::Direction::backward, axes10);
@@ -1429,9 +1439,9 @@ void test_fft2_2difft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -1477,10 +1487,10 @@ void test_fft2_2drfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   using axes_type = KokkosFFT::axis_type<2>;
@@ -1502,10 +1512,10 @@ void test_fft2_2drfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -1550,10 +1560,10 @@ void test_fft2_2dirfft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   using axes_type = KokkosFFT::axis_type<2>;
@@ -1576,10 +1586,10 @@ void test_fft2_2dirfft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -1638,9 +1648,9 @@ void test_fft2_2dfft_2dview_shape(T atol = 1.0e-12) {
       multiply(exec, outr_o, Kokkos::sqrt(static_cast<T>(shape0 * shape1)));
       multiply(exec, outr_f, static_cast<T>(shape0 * shape1));
 
-      EXPECT_TRUE(allclose(exec, outr_b, outr, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, outr_o, outr, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, outr_f, outr, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(outr_b, outr, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(outr_o, outr, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(outr_f, outr, 1.e-5, atol);
 
       // Complex to real
       RealView2DType out("out", shape0, shape1), out_b("out_b", shape0, shape1),
@@ -1665,9 +1675,9 @@ void test_fft2_2dfft_2dview_shape(T atol = 1.0e-12) {
       multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(shape0 * shape1)));
       multiply(exec, out_b, static_cast<T>(shape0 * shape1));
 
-      EXPECT_TRUE(allclose(exec, out_b, out, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, out_o, out, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, out_f, out, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out, 1.e-5, atol);
       exec.fence();
     }
   }
@@ -1719,7 +1729,7 @@ void test_fft2_2dfft_2dview_inplace(T atol) {
   KokkosFFT::fft2(exec, x, x_hat, KokkosFFT::Normalization::backward, axes);
   KokkosFFT::ifft2(exec, x_hat, inv_x_hat, KokkosFFT::Normalization::backward,
                    axes);
-  EXPECT_TRUE(allclose(exec, inv_x_hat, x_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, x_ref, 1.e-5, atol);
   exec.fence();
 
   // In-place transforms
@@ -1728,7 +1738,7 @@ void test_fft2_2dfft_2dview_inplace(T atol) {
   // Out-of-place transforms (reference)
   KokkosFFT::rfft2(exec, xr_ref, xr_hat_ref, KokkosFFT::Normalization::backward,
                    axes);
-  EXPECT_TRUE(allclose(exec, xr_hat, xr_hat_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xr_hat, xr_hat_ref, 1.e-5, atol);
   exec.fence();
 
   // In-place transforms
@@ -1745,7 +1755,7 @@ void test_fft2_2dfft_2dview_inplace(T atol) {
                                                Kokkos::pair<int, int>(0, n1));
   Kokkos::deep_copy(inv_xr_hat_unpadded, sub_inv_xr_hat_padded);
 
-  EXPECT_TRUE(allclose(exec, inv_xr_hat_unpadded, inv_xr_hat_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat_unpadded, inv_xr_hat_ref, 1.e-5, atol);
   exec.fence();
 }
 
@@ -1810,7 +1820,7 @@ void test_fft2_2dfft_3dview(T atol = 1.e-12) {
           KokkosFFT::ifft2(exec, x_hat, inv_x_hat,
                            KokkosFFT::Normalization::backward, axes, new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
           // Simple identity tests for r2c and c2r transforms
           KokkosFFT::rfft2(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -1820,7 +1830,7 @@ void test_fft2_2dfft_3dview(T atol = 1.e-12) {
                             KokkosFFT::Normalization::backward, axes,
                             new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
           exec.fence();
         }
       }
@@ -1889,7 +1899,7 @@ void test_fft2_2dfft_4dview(T atol = 1.e-12) {
           KokkosFFT::ifft2(exec, x_hat, inv_x_hat,
                            KokkosFFT::Normalization::backward, axes, new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
           // Simple identity tests for r2c and c2r transforms
           KokkosFFT::rfft2(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -1899,7 +1909,7 @@ void test_fft2_2dfft_4dview(T atol = 1.e-12) {
                             KokkosFFT::Normalization::backward, axes,
                             new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
           exec.fence();
         }
       }
@@ -1969,7 +1979,7 @@ void test_fft2_2dfft_5dview(T atol = 1.e-12) {
           KokkosFFT::ifft2(exec, x_hat, inv_x_hat,
                            KokkosFFT::Normalization::backward, axes, new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
           // Simple identity tests for r2c and c2r transforms
           KokkosFFT::rfft2(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -1979,7 +1989,7 @@ void test_fft2_2dfft_5dview(T atol = 1.e-12) {
                             KokkosFFT::Normalization::backward, axes,
                             new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
           exec.fence();
         }
       }
@@ -2049,7 +2059,7 @@ void test_fft2_2dfft_6dview(T atol = 1.e-12) {
           KokkosFFT::ifft2(exec, x_hat, inv_x_hat,
                            KokkosFFT::Normalization::backward, axes, new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
           // Simple identity tests for r2c and c2r transforms
           KokkosFFT::rfft2(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -2059,7 +2069,7 @@ void test_fft2_2dfft_6dview(T atol = 1.e-12) {
                             KokkosFFT::Normalization::backward, axes,
                             new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
           exec.fence();
         }
       }
@@ -2131,7 +2141,7 @@ void test_fft2_2dfft_7dview(T atol = 1.e-12) {
           KokkosFFT::ifft2(exec, x_hat, inv_x_hat,
                            KokkosFFT::Normalization::backward, axes, new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
           // Simple identity tests for r2c and c2r transforms
           KokkosFFT::rfft2(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -2141,7 +2151,7 @@ void test_fft2_2dfft_7dview(T atol = 1.e-12) {
                             KokkosFFT::Normalization::backward, axes,
                             new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
           exec.fence();
         }
       }
@@ -2215,7 +2225,7 @@ void test_fft2_2dfft_8dview(T atol = 1.e-12) {
           KokkosFFT::ifft2(exec, x_hat, inv_x_hat,
                            KokkosFFT::Normalization::backward, axes, new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
           // Simple identity tests for r2c and c2r transforms
           KokkosFFT::rfft2(exec, xr, xr_hat, KokkosFFT::Normalization::backward,
@@ -2225,7 +2235,7 @@ void test_fft2_2dfft_8dview(T atol = 1.e-12) {
                             KokkosFFT::Normalization::backward, axes,
                             new_shape);
 
-          EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+          KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
           exec.fence();
         }
       }
@@ -2270,11 +2280,11 @@ void test_fftn_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   KokkosFFT::Plan fftn_plan(exec, x, out, KokkosFFT::Direction::forward, axes);
@@ -2287,10 +2297,10 @@ void test_fftn_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -2332,11 +2342,11 @@ void test_ifftn_2dfft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   KokkosFFT::Plan ifftn_plan(exec, x, out, KokkosFFT::Direction::backward,
@@ -2350,10 +2360,10 @@ void test_ifftn_2dfft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -2404,11 +2414,11 @@ void test_rfftn_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   KokkosFFT::Plan rfftn_plan(exec, x, out, KokkosFFT::Direction::forward, axes);
@@ -2428,10 +2438,10 @@ void test_rfftn_2dfft_2dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -2485,11 +2495,11 @@ void test_irfftn_2dfft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
 
   // Reuse plans
   KokkosFFT::Plan irfftn_plan(exec, x, out, KokkosFFT::Direction::backward,
@@ -2509,10 +2519,10 @@ void test_irfftn_2dfft_2dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1));
 
-  EXPECT_TRUE(allclose(exec, out, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out2, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out2, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out2, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out2, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -2572,9 +2582,9 @@ void test_fftn_2dfft_2dview_shape(T atol = 1.0e-12) {
       multiply(exec, outr_o, Kokkos::sqrt(static_cast<T>(shape0 * shape1)));
       multiply(exec, outr_f, static_cast<T>(shape0 * shape1));
 
-      EXPECT_TRUE(allclose(exec, outr_b, outr, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, outr_o, outr, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, outr_f, outr, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(outr_b, outr, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(outr_o, outr, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(outr_f, outr, 1.e-5, atol);
 
       // Complex to real
       RealView2DType out("out", shape0, shape1), out_b("out_b", shape0, shape1),
@@ -2599,9 +2609,9 @@ void test_fftn_2dfft_2dview_shape(T atol = 1.0e-12) {
       multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(shape0 * shape1)));
       multiply(exec, out_b, static_cast<T>(shape0 * shape1));
 
-      EXPECT_TRUE(allclose(exec, out_b, out, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, out_o, out, 1.e-5, atol));
-      EXPECT_TRUE(allclose(exec, out_f, out, 1.e-5, atol));
+      KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out, 1.e-5, atol);
+      KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out, 1.e-5, atol);
       exec.fence();
     }
   }
@@ -2648,11 +2658,11 @@ void test_fftn_3dfft_3dview(T atol = 1.0e-6) {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1 * n2)));
   multiply(exec, out_f, static_cast<T>(n0 * n1 * n2));
 
-  EXPECT_TRUE(allclose(exec, out, out3, 1.e-5, atol));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out3, 1.e-5, atol));
-  EXPECT_TRUE(allclose(exec, out_b, out3, 1.e-5, atol));
-  EXPECT_TRUE(allclose(exec, out_o, out3, 1.e-5, atol));
-  EXPECT_TRUE(allclose(exec, out_f, out3, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out3, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out3, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out3, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out3, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out3, 1.e-5, atol);
   exec.fence();
 }
 
@@ -2697,11 +2707,11 @@ void test_ifftn_3dfft_3dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1 * n2)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1 * n2));
 
-  EXPECT_TRUE(allclose(exec, out, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out3, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out3, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -2759,11 +2769,11 @@ void test_rfftn_3dfft_3dview() {
   multiply(exec, out_o, Kokkos::sqrt(static_cast<T>(n0 * n1 * n2)));
   multiply(exec, out_f, static_cast<T>(n0 * n1 * n2));
 
-  EXPECT_TRUE(allclose(exec, out, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out3, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out3, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -2821,11 +2831,11 @@ void test_irfftn_3dfft_3dview() {
   multiply(exec, out_o, 1.0 / Kokkos::sqrt(static_cast<T>(n0 * n1 * n2)));
   multiply(exec, out_f, 1.0 / static_cast<T>(n0 * n1 * n2));
 
-  EXPECT_TRUE(allclose(exec, out, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_no_axes, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_b, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_o, out3, 1.e-5, 1.e-6));
-  EXPECT_TRUE(allclose(exec, out_f, out3, 1.e-5, 1.e-6));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_no_axes, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out3, 1.e-5, 1.e-6);
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out3, 1.e-5, 1.e-6);
   exec.fence();
 }
 
@@ -2890,9 +2900,9 @@ void test_fftn_3dfft_3dview_shape(T atol = 1.0e-12) {
                  Kokkos::sqrt(static_cast<T>(shape0 * shape1 * shape2)));
         multiply(exec, outr_f, static_cast<T>(shape0 * shape1 * shape2));
 
-        EXPECT_TRUE(allclose(exec, outr_b, outr, 1.e-5, atol));
-        EXPECT_TRUE(allclose(exec, outr_o, outr, 1.e-5, atol));
-        EXPECT_TRUE(allclose(exec, outr_f, outr, 1.e-5, atol));
+        KOKKOSFFT_EXPECT_ALLCLOSE(outr_b, outr, 1.e-5, atol);
+        KOKKOSFFT_EXPECT_ALLCLOSE(outr_o, outr, 1.e-5, atol);
+        KOKKOSFFT_EXPECT_ALLCLOSE(outr_f, outr, 1.e-5, atol);
 
         // Complex to real
         RealView3DType out("out", shape0, shape1, shape2),
@@ -2920,9 +2930,9 @@ void test_fftn_3dfft_3dview_shape(T atol = 1.0e-12) {
                  Kokkos::sqrt(static_cast<T>(shape0 * shape1 * shape2)));
         multiply(exec, out_b, static_cast<T>(shape0 * shape1 * shape2));
 
-        EXPECT_TRUE(allclose(exec, out_b, out, 1.e-5, atol));
-        EXPECT_TRUE(allclose(exec, out_o, out, 1.e-5, atol));
-        EXPECT_TRUE(allclose(exec, out_f, out, 1.e-5, atol));
+        KOKKOSFFT_EXPECT_ALLCLOSE(out_b, out, 1.e-5, atol);
+        KOKKOSFFT_EXPECT_ALLCLOSE(out_o, out, 1.e-5, atol);
+        KOKKOSFFT_EXPECT_ALLCLOSE(out_f, out, 1.e-5, atol);
         exec.fence();
       }
     }
@@ -2979,7 +2989,7 @@ void test_fftn_3dfft_4dview(T atol = 1.e-12) {
         KokkosFFT::ifftn(exec, x_hat, inv_x_hat, axes,
                          KokkosFFT::Normalization::backward);
 
-        EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+        KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
         // Simple identity tests for r2c and c2r transforms
         KokkosFFT::rfftn(exec, xr, xr_hat, axes,
@@ -2988,7 +2998,7 @@ void test_fftn_3dfft_4dview(T atol = 1.e-12) {
         KokkosFFT::irfftn(exec, xr_hat, inv_xr_hat, axes,
                           KokkosFFT::Normalization::backward);
 
-        EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+        KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
         exec.fence();
       }
     }
@@ -3058,7 +3068,7 @@ void test_fftn_3dfft_5dview(T atol = 1.e-12) {
     KokkosFFT::ifftn(exec, x_hat, inv_x_hat, tested_axes,
                      KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
     // Simple identity tests for r2c and c2r transforms
     KokkosFFT::rfftn(exec, xr, xr_hat, tested_axes,
@@ -3067,7 +3077,7 @@ void test_fftn_3dfft_5dview(T atol = 1.e-12) {
     KokkosFFT::irfftn(exec, xr_hat, inv_xr_hat, tested_axes,
                       KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
     exec.fence();
   }
 }
@@ -3135,7 +3145,7 @@ void test_fftn_3dfft_6dview(T atol = 1.e-12) {
     KokkosFFT::ifftn(exec, x_hat, inv_x_hat, tested_axes,
                      KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
     // Simple identity tests for r2c and c2r transforms
     KokkosFFT::rfftn(exec, xr, xr_hat, tested_axes,
@@ -3144,7 +3154,7 @@ void test_fftn_3dfft_6dview(T atol = 1.e-12) {
     KokkosFFT::irfftn(exec, xr_hat, inv_xr_hat, tested_axes,
                       KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
     exec.fence();
   }
 }
@@ -3212,7 +3222,7 @@ void test_fftn_3dfft_7dview(T atol = 1.e-12) {
     KokkosFFT::ifftn(exec, x_hat, inv_x_hat, tested_axes,
                      KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
     // Simple identity tests for r2c and c2r transforms
     KokkosFFT::rfftn(exec, xr, xr_hat, tested_axes,
@@ -3221,7 +3231,7 @@ void test_fftn_3dfft_7dview(T atol = 1.e-12) {
     KokkosFFT::irfftn(exec, xr_hat, inv_xr_hat, tested_axes,
                       KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
     exec.fence();
   }
 }
@@ -3289,7 +3299,7 @@ void test_fftn_3dfft_8dview(T atol = 1.e-12) {
     KokkosFFT::ifftn(exec, x_hat, inv_x_hat, tested_axes,
                      KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_x_hat, ref_x, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
     // Simple identity tests for r2c and c2r transforms
     KokkosFFT::rfftn(exec, xr, xr_hat, tested_axes,
@@ -3298,7 +3308,7 @@ void test_fftn_3dfft_8dview(T atol = 1.e-12) {
     KokkosFFT::irfftn(exec, xr_hat, inv_xr_hat, tested_axes,
                       KokkosFFT::Normalization::backward);
 
-    EXPECT_TRUE(allclose(exec, inv_xr_hat, ref_xr, 1.e-5, atol));
+    KOKKOSFFT_EXPECT_ALLCLOSE(inv_xr_hat, ref_xr, 1.e-5, atol);
     exec.fence();
   }
 }
@@ -3337,7 +3347,7 @@ void test_fft1_hfft_overlap(T atol = 1.0e-12) {
 
   EXPECT_THROW(KokkosFFT::hfft(exec, x, out_partial), std::runtime_error);
   exec.fence();
-  EXPECT_TRUE(allclose(exec, x, x_ref, 0.0, 0.0));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref, 0.0, 0.0);
 
   // Non-const complex input with the output on the same data (in-place):
   // allowed, with the same result as out-of-place
@@ -3349,7 +3359,7 @@ void test_fft1_hfft_overlap(T atol = 1.0e-12) {
   KokkosFFT::hfft(exec, y_ref, out_ref);
   KokkosFFT::hfft(exec, y, y_out);
   exec.fence();
-  EXPECT_TRUE(allclose(exec, y_out, out_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(y_out, out_ref, 1.e-5, atol);
 
   // Const complex input partly overlapping the output: the input is copied
   // before the output is written, so the overlap is harmless
@@ -3362,7 +3372,7 @@ void test_fft1_hfft_overlap(T atol = 1.0e-12) {
   ConstComplexView1DType x_const = x;
   EXPECT_NO_THROW(KokkosFFT::hfft(exec, x_const, out_partial));
   exec.fence();
-  EXPECT_TRUE(allclose(exec, out_partial, out_ref2, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_partial, out_ref2, 1.e-5, atol);
 }
 }  // namespace
 

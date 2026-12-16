@@ -8,6 +8,7 @@
 #include <Kokkos_Random.hpp>
 #include "KokkosFFT_Plans.hpp"
 #include "KokkosFFT_Transform.hpp"
+#include "KokkosFFT_Testing_Allclose.hpp"
 #include "Test_Utils.hpp"
 
 namespace {
@@ -863,7 +864,7 @@ void test_plan_1dfft_1dview_overlap() {
   exec.fence();
 
   const double atol = std::same_as<T, float> ? 1.0e-6 : 1.0e-12;
-  EXPECT_TRUE(allclose(exec, out_adjacent, out_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_adjacent, out_ref, 1.e-5, atol);
 
   // Plans executed with Views whose placement differs from the plan
   ComplexView1DType a("a", n), b("b", n), a_alias(a.data(), n);
@@ -895,7 +896,7 @@ void test_plan_1dfft_1dview_overlap() {
   KokkosFFT::execute(plan_ref, c_ref, c_hat_ref);
   KokkosFFT::execute(plan_null, c, c);
   exec.fence();
-  EXPECT_TRUE(allclose(exec, c, c_hat_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(c, c_hat_ref, 1.e-5, atol);
   EXPECT_THROW(KokkosFFT::execute(plan_null, a, b), std::runtime_error);
 }
 
