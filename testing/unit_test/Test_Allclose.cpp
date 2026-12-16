@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
 #include <gtest/gtest.h>
+#include <gtest/gtest-spi.h>
+#include <utility>
 #include <Kokkos_Core.hpp>
 #include "KokkosFFT_Testing_Allclose.hpp"
 
@@ -387,6 +389,82 @@ void test_allclose_8D_analytical(double rtol, double atol) {
   EXPECT_THAT(d, ::testing::Not(KokkosFFT::Testing::allclose(a, rtol, atol)));
   EXPECT_THAT(e, KokkosFFT::Testing::allclose(a, rtol, atol, 3));
 }
+
+// Views a = {3, 3, 3} and b: equal to a if is_close, else b(0) = 4
+template <typename T>
+auto make_views_for_macros(bool is_close) {
+  using View1DType = Kokkos::View<T*>;
+  View1DType a("a", 3), b("b", 3);
+  Kokkos::deep_copy(a, T(3.0));
+  Kokkos::deep_copy(b, a);
+  if (!is_close) {
+    auto h_b = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), b);
+    h_b(0)   = T(4.0);
+    Kokkos::deep_copy(b, h_b);
+  }
+  return std::make_pair(a, b);
+}
+
+// Number of times the statement after KOKKOSFFT_ASSERT_ALLCLOSE is reached in
+// assert_allclose. A global, since EXPECT_FATAL_FAILURE cannot use locals
+int reached_after_assert = 0;
+
+template <typename T>
+void assert_allclose(bool is_close) {
+  auto [a, b] = make_views_for_macros<T>(is_close);
+  KOKKOSFFT_ASSERT_ALLCLOSE(b, a, 1.0e-5, 1.0e-8);
+  reached_after_assert++;
+}
+
+template <typename T>
+void test_allclose_macros(double rtol, double atol) {
+  using View1DType = Kokkos::View<T*>;
+  const int n      = 3;
+  View1DType a("a", n), c("c", n), e("e", n);
+
+  Kokkos::deep_copy(a, T(3.0));
+  Kokkos::deep_copy(c, a);
+  Kokkos::deep_copy(e, a);
+
+  auto h_c = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), c);
+  auto h_e = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), e);
+
+  // c(1) includes an error acceptable by rtol
+  h_c(1) += 2.0 * atol;
+
+  // e includes small relative and absolute errors
+  h_e(0) += 0.1 * (h_e(0) * rtol);
+  h_e(1) += 0.1 * atol;
+
+  Kokkos::deep_copy(c, h_c);
+  Kokkos::deep_copy(e, h_e);
+
+  // All the arities of the allclose matcher
+  KOKKOSFFT_EXPECT_ALLCLOSE(a, a);
+  KOKKOSFFT_EXPECT_ALLCLOSE(c, a, rtol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(e, a, rtol, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(e, a, rtol, atol, 3);
+
+  KOKKOSFFT_ASSERT_ALLCLOSE(a, a);
+  KOKKOSFFT_ASSERT_ALLCLOSE(c, a, rtol);
+  KOKKOSFFT_ASSERT_ALLCLOSE(e, a, rtol, atol);
+  KOKKOSFFT_ASSERT_ALLCLOSE(e, a, rtol, atol, 3);
+
+  // A mismatch is a non-fatal failure for EXPECT, reported with the
+  // expression of the actual View and the mismatching elements
+  auto [x, y] = make_views_for_macros<T>(/*is_close=*/false);
+  EXPECT_NONFATAL_FAILURE(KOKKOSFFT_EXPECT_ALLCLOSE(y, x, rtol, atol),
+                          "Value of: y");
+  EXPECT_NONFATAL_FAILURE(KOKKOSFFT_EXPECT_ALLCLOSE(y, x, rtol, atol),
+                          "Mismatched elements (by indices):\n  Index (0)");
+
+  // A mismatch is a fatal failure for ASSERT, which returns from the function
+  reached_after_assert = 0;
+  EXPECT_FATAL_FAILURE(assert_allclose<T>(/*is_close=*/false), "Value of: b");
+  EXPECT_EQ(reached_after_assert, 0);
+  assert_allclose<T>(/*is_close=*/true);
+  EXPECT_EQ(reached_after_assert, 1);
+}
 }  // namespace
 
 TYPED_TEST_SUITE(TestAllClose, float_types);
@@ -429,4 +507,9 @@ TYPED_TEST(TestAllClose, View7D) {
 TYPED_TEST(TestAllClose, View8D) {
   using float_type = typename TestFixture::float_type;
   test_allclose_8D_analytical<float_type>(this->m_rtol, this->m_atol);
+}
+
+TYPED_TEST(TestAllClose, Macros) {
+  using float_type = typename TestFixture::float_type;
+  test_allclose_macros<float_type>(this->m_rtol, this->m_atol);
 }
