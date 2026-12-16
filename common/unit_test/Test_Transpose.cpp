@@ -248,7 +248,7 @@ void check_transpose(const InViewType& x,
 
   KokkosFFT::Impl::transpose<BoundsCheck, ToScale>(exec, x, xt, map, coef);
   exec.fence();
-  EXPECT_THAT(xt, KokkosFFT::Testing::allclose(xt_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(xt, xt_ref, 1.e-5, 1.e-12);
 
   // Inverse (transpose of transpose is identical to the original)
   InViewType x_inv("x_inv", x.layout()), x_inv_ref("x_inv_ref", x.layout());
@@ -264,7 +264,7 @@ void check_transpose(const InViewType& x,
   KokkosFFT::Impl::transpose<BoundsCheck, ToScale>(exec, xt, x_inv, map_inv,
                                                    coef);
   exec.fence();
-  EXPECT_THAT(x_inv, KokkosFFT::Testing::allclose(x_inv_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_inv, x_inv_ref, 1.e-5, 1.e-12);
 }
 
 // Tests for transpose
@@ -464,8 +464,7 @@ void test_transpose_overlap() {
   make_transposed(in, out_ref, map);
   EXPECT_NO_THROW(KokkosFFT::Impl::transpose(exec, in, out_adjacent, map));
   exec.fence();
-  EXPECT_THAT(out_adjacent,
-              KokkosFFT::Testing::allclose(out_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_adjacent, out_ref, 1.e-5, 1.e-12);
 }
 
 }  // namespace
