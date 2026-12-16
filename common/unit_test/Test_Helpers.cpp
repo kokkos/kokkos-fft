@@ -73,8 +73,8 @@ void test_fft_freq(T atol = 1.0e-12) {
                                            mul_odd_pi);
   exec.fence();
 
-  EXPECT_THAT(x_odd, KokkosFFT::Testing::allclose(x_odd_ref, 1.e-5, atol));
-  EXPECT_THAT(x_odd_pi, KokkosFFT::Testing::allclose(x_odd_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_odd, x_odd_ref, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_odd_pi, x_odd_ref, 1.e-5, atol);
 
   auto x_even    = KokkosFFT::fftfreq<execution_space, T>(exec, n_even);
   auto x_even_pi = KokkosFFT::fftfreq<execution_space, T>(exec, n_even, pi);
@@ -86,8 +86,8 @@ void test_fft_freq(T atol = 1.0e-12) {
                                            mul_even_pi);
   exec.fence();
 
-  EXPECT_THAT(x_even, KokkosFFT::Testing::allclose(x_even_ref, 1.e-5, atol));
-  EXPECT_THAT(x_even_pi, KokkosFFT::Testing::allclose(x_even_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_even, x_even_ref, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_even_pi, x_even_ref, 1.e-5, atol);
 }
 
 // Tests for RFFT Freq
@@ -127,8 +127,8 @@ void test_rfft_freq(T atol = 1.0e-12) {
                                            mul_odd_pi);
   exec.fence();
 
-  EXPECT_THAT(x_odd, KokkosFFT::Testing::allclose(x_odd_ref, 1.e-5, atol));
-  EXPECT_THAT(x_odd_pi, KokkosFFT::Testing::allclose(x_odd_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_odd, x_odd_ref, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_odd_pi, x_odd_ref, 1.e-5, atol);
 
   auto x_even    = KokkosFFT::rfftfreq<execution_space, T>(exec, n_even);
   auto x_even_pi = KokkosFFT::rfftfreq<execution_space, T>(exec, n_even, pi);
@@ -140,8 +140,8 @@ void test_rfft_freq(T atol = 1.0e-12) {
                                            mul_even_pi);
   exec.fence();
 
-  EXPECT_THAT(x_even, KokkosFFT::Testing::allclose(x_even_ref, 1.e-5, atol));
-  EXPECT_THAT(x_even_pi, KokkosFFT::Testing::allclose(x_even_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_even, x_even_ref, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_even_pi, x_even_ref, 1.e-5, atol);
 }
 
 // Tests for get shifts
@@ -216,7 +216,7 @@ void test_fftshift1D_1DView_identity(int n0) {
   KokkosFFT::ifftshift(exec, x);
 
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(x_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref, 1.e-5, 1.e-12);
 }
 
 // Tests for fftshift1D on 1D View
@@ -255,8 +255,8 @@ void test_fftshift1D_1DView(int n0) {
 
   exec.fence();
 
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(y_ref));
-  EXPECT_THAT(y, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, y_ref);
+  KOKKOSFFT_EXPECT_ALLCLOSE(y, x_ref);
 }
 
 // Tests for fftshift1D on 2D View
@@ -319,8 +319,8 @@ void test_fftshift1D_2DView(int n0) {
   KokkosFFT::ifftshift(exec, y_axis0, axes_type<1>({0}));
 
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(y_axis0_ref));
-  EXPECT_THAT(y_axis0, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, y_axis0_ref);
+  KOKKOSFFT_EXPECT_ALLCLOSE(y_axis0, x_ref);
 
   Kokkos::deep_copy(x, h_x_ref);
 
@@ -328,8 +328,8 @@ void test_fftshift1D_2DView(int n0) {
   KokkosFFT::ifftshift(exec, y_axis1, axes_type<1>({1}));
 
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(y_axis1_ref));
-  EXPECT_THAT(y_axis1, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, y_axis1_ref);
+  KOKKOSFFT_EXPECT_ALLCLOSE(y_axis1, x_ref);
 }
 
 // Tests for fftshift2D on 2D View
@@ -379,8 +379,8 @@ void test_fftshift2D_2DView(int n0) {
 
   exec.fence();
 
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(y_ref));
-  EXPECT_THAT(y, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, y_ref);
+  KOKKOSFFT_EXPECT_ALLCLOSE(y, x_ref);
 }
 
 // Tests for fftshift3D on 3D View
@@ -443,8 +443,8 @@ void test_fftshift3D_3DView(int n0) {
 
   exec.fence();
 
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(y_ref));
-  EXPECT_THAT(y, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, y_ref);
+  KOKKOSFFT_EXPECT_ALLCLOSE(y, x_ref);
 }
 
 // Tests for fftshift4D on 4D View
@@ -525,8 +525,8 @@ void test_fftshift4D_4DView(int n0) {
   KokkosFFT::ifftshift(exec, y, axes_type<4>({0, 1, 2, 3}));
   exec.fence();
 
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(y_ref));
-  EXPECT_THAT(y, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, y_ref);
+  KOKKOSFFT_EXPECT_ALLCLOSE(y, x_ref);
 }
 
 // Tests for fftshift5D on 5D View (Identity test only)
@@ -547,7 +547,7 @@ void test_fftshift5D_5DView(int n0) {
   KokkosFFT::ifftshift(exec, x, axes_type<5>({0, 1, 2, 3, 4}));
 
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref);
 }
 
 // Tests for fftshift6D on 6D View (Identity test only)
@@ -568,7 +568,7 @@ void test_fftshift6D_6DView(int n0) {
   KokkosFFT::ifftshift(exec, x, axes_type<6>({0, 1, 2, 3, 4, 5}));
 
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref);
 }
 
 // Tests for fftshift7D on 7D View (Identity test only)
@@ -589,7 +589,7 @@ void test_fftshift7D_7DView(int n0) {
   KokkosFFT::ifftshift(exec, x, axes_type<7>({0, 1, 2, 3, 4, 5, 6}));
 
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref);
 }
 
 // Tests for fftshift8D on 8D View (Identity test only)
@@ -610,7 +610,7 @@ void test_fftshift8D_8DView(int n0) {
   KokkosFFT::ifftshift(exec, x, axes_type<8>({0, 1, 2, 3, 4, 5, 6, 7}));
 
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(x_ref));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref);
 }
 
 }  // namespace

@@ -222,28 +222,28 @@ void test_normalization(KokkosFFT::Normalization norm) {
   KokkosFFT::Impl::normalize<T>(exec, x, KokkosFFT::Direction::backward, norm,
                                 extents);
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(ref_b, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, ref_b, 1.e-5, 1.e-12);
   Kokkos::deep_copy(x, ref_x);
 
   // Forward FFT with forward Normalization -> 1/N normalization
   KokkosFFT::Impl::normalize<T>(exec, x, KokkosFFT::Direction::forward, norm,
                                 extents);
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(ref_f, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, ref_f, 1.e-5, 1.e-12);
   Kokkos::deep_copy(x, ref_x);
 
   auto extents_vec = KokkosFFT::Impl::to_vector(extents);
   KokkosFFT::Impl::normalize<T>(exec, x, KokkosFFT::Direction::backward, norm,
                                 extents_vec);
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(ref_b, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, ref_b, 1.e-5, 1.e-12);
   Kokkos::deep_copy(x, ref_x);
 
   // Forward FFT with forward Normalization -> 1/N normalization
   KokkosFFT::Impl::normalize<T>(exec, x, KokkosFFT::Direction::forward, norm,
                                 extents_vec);
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(ref_f, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, ref_f, 1.e-5, 1.e-12);
 }
 
 void test_swap_direction(KokkosFFT::Normalization norm) {

@@ -179,7 +179,7 @@ void test_md_unary_operation(UnaryOpType op, T init_scalar, T ref_scalar) {
 
   KokkosFFT::Impl::md_unary_operation<int>("TestMDUnaryOperation", exec, x, op);
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(x_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref, 1.e-5, 1.e-12);
 }
 
 }  // namespace
