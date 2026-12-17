@@ -333,4 +333,7 @@ TYPED_TEST(TestUtilsViews, ReferenceFFTAlong) {
   test_reference_fft_along<float_type, layout_type, 1>({12}, atol);
   test_reference_fft_along<float_type, layout_type, 2>({10, 12}, atol);
   test_reference_fft_along<float_type, layout_type, 3>({6, 5, 8}, atol);
+  test_reference_fft_along<float_type, layout_type, 4>({4, 3, 5, 6}, atol);
+  test_reference_fft_along<float_type, layout_type, 8>({2, 3, 2, 4, 2, 3, 2, 5},
+                                                       atol);
 }

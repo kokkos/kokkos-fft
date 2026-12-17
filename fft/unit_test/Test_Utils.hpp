@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include <gtest/gtest.h>
 #include <Kokkos_Core.hpp>
@@ -378,11 +379,36 @@ void ifft1(const ExecutionSpace& exec, const ViewType& in,
       });
 }
 
+/// \brief Kokkos::ALL at position Axis, the index idx[I] elsewhere
+template <std::size_t I, std::size_t Axis, std::size_t Rank>
+auto index_or_all(const std::array<std::size_t, Rank>& idx) {
+  if constexpr (I == Axis) {
+    return Kokkos::ALL;
+  } else {
+    return idx[I];
+  }
+}
+
+/// \brief The 1D subview of view along Axis through the point idx
+template <std::size_t Axis, typename ViewType, std::size_t... Is>
+auto line_along(const ViewType& view,
+                const std::array<std::size_t, ViewType::rank()>& idx,
+                std::index_sequence<Is...>) {
+  return Kokkos::subview(view, index_or_all<Is, Axis>(idx)...);
+}
+
+/// \brief Calls f(std::integral_constant<std::size_t, axis>{})
+template <typename F, std::size_t... Axes>
+void with_static_axis(std::size_t axis, F&& f, std::index_sequence<Axes...>) {
+  ((axis == Axes ? (f(std::integral_constant<std::size_t, Axes>{}), 0) : 0),
+   ...);
+}
+
 /// \brief Unnormalized reference DFT of in along axis, with fft1 or ifft1 on
 /// each 1D subview along axis
 ///
-/// \tparam ViewType: Complex View of rank 1, 2 or 3; in and out have the
-/// same type and extents
+/// \tparam ViewType: Complex View of rank 1 to 8; in and out have the same
+/// type and extents
 ///
 /// \param in [in]: Input View
 /// \param out [out]: Output View
@@ -393,48 +419,49 @@ void reference_fft_along(const ExecutionSpace& exec, const ViewType& in,
                          const ViewType& out, int axis,
                          KokkosFFT::Direction direction) {
   constexpr std::size_t rank = ViewType::rank();
-  static_assert(rank >= 1 && rank <= 3,
-                "reference_fft_along: rank must be 1, 2 or 3");
+  static_assert(rank >= 1 && rank <= 8,
+                "reference_fft_along: rank must be in [1, 8]");
   for (std::size_t r = 0; r < rank; r++) {
     if (in.extent(r) != out.extent(r)) {
       throw std::invalid_argument(
           "reference_fft_along: in and out must have the same extents");
     }
   }
-  auto dft = [&](const auto& sub_in, const auto& sub_out) {
-    if (direction == KokkosFFT::Direction::forward) {
-      fft1(exec, sub_in, sub_out);
-    } else {
-      ifft1(exec, sub_in, sub_out);
-    }
-  };
 
-  const auto a   = non_negative_axis(axis, rank);
-  const auto all = Kokkos::ALL;
-  if constexpr (rank == 1) {
-    dft(in, out);
-  } else if constexpr (rank == 2) {
-    const std::size_t n_other = in.extent(1 - a);
-    for (std::size_t i = 0; i < n_other; i++) {
-      if (a == 0) {
-        dft(Kokkos::subview(in, all, i), Kokkos::subview(out, all, i));
-      } else {
-        dft(Kokkos::subview(in, i, all), Kokkos::subview(out, i, all));
-      }
-    }
-  } else {
-    for (std::size_t i = 0; i < in.extent(a == 0 ? 1 : 0); i++) {
-      for (std::size_t j = 0; j < in.extent(a == 2 ? 1 : 2); j++) {
-        if (a == 0) {
-          dft(Kokkos::subview(in, all, i, j), Kokkos::subview(out, all, i, j));
-        } else if (a == 1) {
-          dft(Kokkos::subview(in, i, all, j), Kokkos::subview(out, i, all, j));
-        } else {
-          dft(Kokkos::subview(in, i, j, all), Kokkos::subview(out, i, j, all));
+  using indices = std::make_index_sequence<rank>;
+  with_static_axis(
+      non_negative_axis(axis, rank),
+      [&](auto static_axis) {
+        constexpr std::size_t a = decltype(static_axis)::value;
+        // Odometer over the indices of the other axes; idx[a] stays 0
+        std::array<std::size_t, rank> idx = {};
+        for (std::size_t r = 0; r < rank; r++) {
+          if (r != a && in.extent(r) == 0) return;
         }
-      }
-    }
-  }
+        while (true) {
+          auto sub_in  = line_along<a>(in, idx, indices{});
+          auto sub_out = line_along<a>(out, idx, indices{});
+          if (direction == KokkosFFT::Direction::forward) {
+            fft1(exec, sub_in, sub_out);
+          } else {
+            ifft1(exec, sub_in, sub_out);
+          }
+
+          std::size_t pos = rank;
+          bool done       = true;
+          while (pos > 0) {
+            --pos;
+            if (pos == a) continue;
+            if (++idx[pos] < in.extent(pos)) {
+              done = false;
+              break;
+            }
+            idx[pos] = 0;
+          }
+          if (done) return;
+        }
+      },
+      indices{});
 }
 
 }  // namespace
