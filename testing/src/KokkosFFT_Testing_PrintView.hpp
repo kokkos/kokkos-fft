@@ -69,9 +69,12 @@ std::string data_type_name() {
   name += type_name<std::remove_const_t<value_type>>();
   constexpr std::size_t rank         = ViewType::rank();
   constexpr std::size_t rank_dynamic = ViewType::rank_dynamic();
-  for (std::size_t i = 0; i < rank_dynamic; ++i) name += "*";
-  for (std::size_t i = rank_dynamic; i < rank; ++i) {
-    name += "[" + std::to_string(ViewType::static_extent(i)) + "]";
+  // if constexpr: nvcc warns on i < 0 for a bound that is 0 (#186-D)
+  if constexpr (rank_dynamic > 0) name += std::string(rank_dynamic, '*');
+  if constexpr (rank > rank_dynamic) {
+    for (std::size_t i = rank_dynamic; i < rank; ++i) {
+      name += "[" + std::to_string(ViewType::static_extent(i)) + "]";
+    }
   }
   return name;
 }
@@ -123,9 +126,11 @@ void PrintTo(const View<DataType, Properties...>& view, std::ostream* os) {
   using memory_space = typename ViewType::memory_space;
   *os << "Kokkos::View<" << KokkosFFT::Testing::Impl::data_type_name<ViewType>()
       << "> \"" << view.label() << "\" (";
-  for (std::size_t i = 0; i < ViewType::rank(); ++i) {
-    if (i > 0) *os << ", ";
-    *os << view.extent(i);
+  if constexpr (ViewType::rank() > 0) {
+    for (std::size_t i = 0; i < ViewType::rank(); ++i) {
+      if (i > 0) *os << ", ";
+      *os << view.extent(i);
+    }
   }
   *os << ") " << KokkosFFT::Testing::Impl::layout_name(view) << " "
       << memory_space::name();
