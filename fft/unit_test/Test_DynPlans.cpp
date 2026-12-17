@@ -12,6 +12,7 @@
 #include "KokkosFFT_Layout.hpp"
 #include "KokkosFFT_Plans.hpp"
 #include "KokkosFFT_Transform.hpp"
+#include "KokkosFFT_Testing_Allclose.hpp"
 #include "Test_Utils.hpp"
 
 namespace {
@@ -255,7 +256,7 @@ void test_dynplan() {
   auto atol = std::is_same_v<float_type, float> ? 1.0e-6 : 1.0e-12;
   KokkosFFT::execute(plan_f, u, u_hat);
   exec.fence();
-  EXPECT_TRUE(allclose(exec, u_hat, u_hat_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(u_hat, u_hat_ref, 1.e-5, atol);
 
 #if !defined(KOKKOS_ENABLE_SYCL)
   // FIXME_SYCL: if we touch buffer, it gives the wrong result
@@ -264,7 +265,7 @@ void test_dynplan() {
 
   KokkosFFT::execute(plan_b, u_hat, u_inv);
   exec.fence();
-  EXPECT_TRUE(allclose(exec, u_inv, u_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(u_inv, u_ref, 1.e-5, atol);
 
   // Check if errors are correctly raised against too small buffer size
   if (workspace_size > 0) {
@@ -340,7 +341,7 @@ void test_dynplan_overlap() {
   exec.fence();
 
   const double atol = std::same_as<T, float> ? 1.0e-6 : 1.0e-12;
-  EXPECT_TRUE(allclose(exec, c, c_hat_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(c, c_hat_ref, 1.e-5, atol);
   EXPECT_THROW(KokkosFFT::execute(plan_null, a, b), std::runtime_error);
 }
 

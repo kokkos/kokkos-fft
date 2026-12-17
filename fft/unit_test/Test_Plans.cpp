@@ -2,12 +2,15 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
+#include <array>
 #include <concepts>
+#include <cstddef>
 #include <stdexcept>
 #include <gtest/gtest.h>
 #include <Kokkos_Random.hpp>
 #include "KokkosFFT_Plans.hpp"
 #include "KokkosFFT_Transform.hpp"
+#include "KokkosFFT_Testing_Allclose.hpp"
 #include "Test_Utils.hpp"
 
 namespace {
@@ -16,9 +19,6 @@ using execution_space = Kokkos::DefaultExecutionSpace;
 #else
 using execution_space = Kokkos::DefaultHostExecutionSpace;
 #endif
-
-template <std::size_t DIM>
-using axes_type = std::array<int, DIM>;
 
 using test_types = ::testing::Types<std::pair<float, Kokkos::LayoutLeft>,
                                     std::pair<float, Kokkos::LayoutRight>,
@@ -142,665 +142,68 @@ void test_plan_constructible() {
 #endif
 }
 
-// Tests for 1D FFT Plans
-template <typename T, typename LayoutType>
-void test_plan_1dfft_1dview() {
-  const int n          = 30;
-  using RealView1DType = Kokkos::View<T*, LayoutType, execution_space>;
-  using ComplexView1DType =
-      Kokkos::View<Kokkos::complex<T>*, LayoutType, execution_space>;
+/// \brief Check the plans for one set of axes on Views of the given extents
+///
+/// R2C forward, C2R backward, C2C forward and backward plans can be made;
+/// R2C backward and C2R forward plans throw. For DIM == 1, the same is
+/// checked with the constructor taking an int axis.
+///
+/// \param extents [in]: Extents of the real View
+/// \param axes [in]: Axes in [-Rank, Rank)
+template <typename T, typename LayoutType, std::size_t Rank, std::size_t DIM>
+void check_plans_on_axes(const std::array<std::size_t, Rank>& extents,
+                         const KokkosFFT::axis_type<DIM>& axes) {
+  SCOPED_TRACE(::testing::Message()
+               << "axes = " << ::testing::PrintToString(axes));
+  using complex_type = Kokkos::complex<T>;
+  using KokkosFFT::Direction;
 
-  RealView1DType x("x", n);
-  ComplexView1DType x_c("x_c", n / 2 + 1);
-  ComplexView1DType x_cin("x_cin", n), x_cout("x_cout", n);
+  auto x   = make_view<T, LayoutType, execution_space>("x", extents);
+  auto x_c = make_view<complex_type, LayoutType, execution_space>(
+      "x_c", r2c_extents(extents, axes));
+  auto x_cin =
+      make_view<complex_type, LayoutType, execution_space>("x_cin", extents);
+  auto x_cout =
+      make_view<complex_type, LayoutType, execution_space>("x_cout", extents);
+  execution_space exec;
 
-  // R2C plan
-  KokkosFFT::Plan plan_r2c_axis_0(execution_space(), x, x_c,
-                                  KokkosFFT::Direction::forward,
-                                  /*axis=*/0);
-  KokkosFFT::Plan plan_r2c_axes_0(execution_space(), x, x_c,
-                                  KokkosFFT::Direction::forward,
-                                  /*axes=*/axes_type<1>({0}));
+  // axis_arg: axes, or for DIM == 1 also the int axis
+  auto check = [&](const auto& axis_arg) {
+    // R2C must be forward, C2R must be backward, C2C can be both
+    EXPECT_NO_THROW(
+        { KokkosFFT::Plan plan(exec, x, x_c, Direction::forward, axis_arg); });
+    EXPECT_NO_THROW(
+        { KokkosFFT::Plan plan(exec, x_c, x, Direction::backward, axis_arg); });
+    EXPECT_NO_THROW({
+      KokkosFFT::Plan plan(exec, x_cin, x_cout, Direction::forward, axis_arg);
+    });
+    EXPECT_NO_THROW({
+      KokkosFFT::Plan plan(exec, x_cin, x_cout, Direction::backward, axis_arg);
+    });
 
-  // C2R plan
-  KokkosFFT::Plan plan_c2r_axis0(execution_space(), x_c, x,
-                                 KokkosFFT::Direction::backward,
-                                 /*axis=*/0);
-  KokkosFFT::Plan plan_c2r_axes0(execution_space(), x_c, x,
-                                 KokkosFFT::Direction::backward,
-                                 /*axes=*/axes_type<1>({0}));
+    EXPECT_THROW(
+        { KokkosFFT::Plan plan(exec, x, x_c, Direction::backward, axis_arg); },
+        std::runtime_error);
+    EXPECT_THROW(
+        { KokkosFFT::Plan plan(exec, x_c, x, Direction::forward, axis_arg); },
+        std::runtime_error);
+  };
 
-  // C2C plan
-  KokkosFFT::Plan plan_c2c_f_axis0(execution_space(), x_cin, x_cout,
-                                   KokkosFFT::Direction::forward,
-                                   /*axis=*/0);
-  KokkosFFT::Plan plan_c2c_f_axes0(execution_space(), x_cin, x_cout,
-                                   KokkosFFT::Direction::backward,
-                                   /*axes=*/axes_type<1>({0}));
-
-  // Check if errors are correctly raised against wrong direction
-  // Input Real, Output Complex -> must be forward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axis0(execution_space(), x, x_c,
-                                             KokkosFFT::Direction::backward,
-                                             /*axis=*/0);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes0(execution_space(), x, x_c,
-                                             KokkosFFT::Direction::backward,
-                                             /*axes=*/axes_type<1>({0}));
-      },
-      std::runtime_error);
-
-  // Input Complex, Output Real -> must be backward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axis0(execution_space(), x_c, x,
-                                             KokkosFFT::Direction::forward,
-                                             /*axis=*/0);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes0(execution_space(), x_c, x,
-                                             KokkosFFT::Direction::forward,
-                                             /*axes=*/axes_type<1>({0}));
-      },
-      std::runtime_error);
+  check(axes);
+  if constexpr (DIM == 1) {
+    SCOPED_TRACE("int axis");
+    check(axes.at(0));
+  }
 }
 
-template <typename T, typename LayoutType>
-void test_plan_1dfft_2dview() {
-  const int n0 = 10, n1 = 6;
-  using RealView2DType = Kokkos::View<T**, LayoutType, execution_space>;
-  using ComplexView2DType =
-      Kokkos::View<Kokkos::complex<T>**, LayoutType, execution_space>;
-  RealView2DType x("x", n0, n1);
-  ComplexView2DType x_c_axis_0("x_c_axis_0", n0 / 2 + 1, n1),
-      x_c_axis_1("x_c_axis_1", n0, n1 / 2 + 1);
-  ComplexView2DType x_cin("x_cin", n0, n1), x_cout("x_cout", n0, n1);
-
-  // R2C plan
-  KokkosFFT::Plan plan_r2c_axis_0(execution_space(), x, x_c_axis_0,
-                                  KokkosFFT::Direction::forward,
-                                  /*axis=*/0);
-  KokkosFFT::Plan plan_r2c_axis_1(execution_space(), x, x_c_axis_1,
-                                  KokkosFFT::Direction::forward,
-                                  /*axis=*/1);
-  KokkosFFT::Plan plan_r2c_axis_minus1(execution_space(), x, x_c_axis_1,
-                                       KokkosFFT::Direction::forward,
-                                       /*axis=*/-1);
-
-  // C2R plan
-  KokkosFFT::Plan plan_c2r_axis_0(execution_space(), x_c_axis_0, x,
-                                  KokkosFFT::Direction::backward,
-                                  /*axis=*/0);
-  KokkosFFT::Plan plan_c2r_axis_1(execution_space(), x_c_axis_1, x,
-                                  KokkosFFT::Direction::backward,
-                                  /*axis=*/1);
-  KokkosFFT::Plan plan_c2r_axis_minus1(execution_space(), x_c_axis_1, x,
-                                       KokkosFFT::Direction::backward,
-                                       /*axis=*/-1);
-
-  // C2C plan
-  KokkosFFT::Plan plan_c2c_f_axis_0(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::forward,
-                                    /*axis=*/0);
-  KokkosFFT::Plan plan_c2c_f_axis_1(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::forward,
-                                    /*axis=*/1);
-
-  // Check if errors are correctly raised against wrong direction
-  // Input Real, Output Complex -> must be forward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axis_0(execution_space(), x, x_c_axis_0,
-                                              KokkosFFT::Direction::backward,
-                                              /*axis=*/0);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axis_1(execution_space(), x, x_c_axis_1,
-                                              KokkosFFT::Direction::backward,
-                                              /*axis=*/1);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axis_minus1(
-            execution_space(), x, x_c_axis_1, KokkosFFT::Direction::backward,
-            /*axis=*/-1);
-      },
-      std::runtime_error);
-
-  // Input Complex, Output Real -> must be backward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axis_0(execution_space(), x_c_axis_0, x,
-                                              KokkosFFT::Direction::forward,
-                                              /*axis=*/0);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axis_1(execution_space(), x_c_axis_1, x,
-                                              KokkosFFT::Direction::forward,
-                                              /*axis=*/1);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axis_minus1(
-            execution_space(), x_c_axis_1, x, KokkosFFT::Direction::forward,
-            /*axis=*/-1);
-      },
-      std::runtime_error);
-}
-
-template <typename T, typename LayoutType>
-void test_plan_1dfft_3dview() {
-  const int n0 = 10, n1 = 6, n2 = 8;
-  using RealView3DType = Kokkos::View<T***, LayoutType, execution_space>;
-  using ComplexView3DType =
-      Kokkos::View<Kokkos::complex<T>***, LayoutType, execution_space>;
-
-  RealView3DType x("x", n0, n1, n2);
-  ComplexView3DType x_c_axis_0("x_c_axis_0", n0 / 2 + 1, n1, n2),
-      x_c_axis_1("x_c_axis_1", n0, n1 / 2 + 1, n2),
-      x_c_axis_2("x_c_axis_2", n0, n1, n2 / 2 + 1);
-  ComplexView3DType x_cin("x_cin", n0, n1, n2), x_cout("x_cout", n0, n1, n2);
-
-  // R2C plan
-  KokkosFFT::Plan plan_r2c_axis_0(execution_space(), x, x_c_axis_0,
-                                  KokkosFFT::Direction::forward,
-                                  /*axis=*/0);
-  KokkosFFT::Plan plan_r2c_axis_1(execution_space(), x, x_c_axis_1,
-                                  KokkosFFT::Direction::forward,
-                                  /*axis=*/1);
-  KokkosFFT::Plan plan_r2c_axis_2(execution_space(), x, x_c_axis_2,
-                                  KokkosFFT::Direction::forward,
-                                  /*axis=*/2);
-
-  // C2R plan
-  KokkosFFT::Plan plan_c2r_axis_0(execution_space(), x_c_axis_0, x,
-                                  KokkosFFT::Direction::backward,
-                                  /*axis=*/0);
-  KokkosFFT::Plan plan_c2r_axis_1(execution_space(), x_c_axis_1, x,
-                                  KokkosFFT::Direction::backward,
-                                  /*axis=*/1);
-  KokkosFFT::Plan plan_c2r_axis_2(execution_space(), x_c_axis_2, x,
-                                  KokkosFFT::Direction::backward,
-                                  /*axis=*/2);
-
-  // C2C plan
-  KokkosFFT::Plan plan_c2c_f_axis_0(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::forward,
-                                    /*axis=*/0);
-  KokkosFFT::Plan plan_c2c_f_axis_1(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::forward,
-                                    /*axis=*/1);
-  KokkosFFT::Plan plan_c2c_f_axis_2(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::forward,
-                                    /*axis=*/2);
-  KokkosFFT::Plan plan_c2c_b_axis_0(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::backward,
-                                    /*axis=*/0);
-  KokkosFFT::Plan plan_c2c_b_axis_1(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::backward,
-                                    /*axis=*/1);
-  KokkosFFT::Plan plan_c2c_b_axis_2(execution_space(), x_cin, x_cout,
-                                    KokkosFFT::Direction::backward,
-                                    /*axis=*/2);
-
-  // Check if errors are correctly raised against wrong direction
-  // Input Real, Output Complex -> must be forward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axis_0(execution_space(), x, x_c_axis_0,
-                                              KokkosFFT::Direction::backward,
-                                              /*axis=*/0);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axis_1(execution_space(), x, x_c_axis_1,
-                                              KokkosFFT::Direction::backward,
-                                              /*axis=*/1);
-      },
-      std::runtime_error);
-
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axis_2(execution_space(), x, x_c_axis_2,
-                                              KokkosFFT::Direction::backward,
-                                              /*axis=*/2);
-      },
-      std::runtime_error);
-
-  // Input Complex, Output Real -> must be backward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axis_0(execution_space(), x_c_axis_0, x,
-                                              KokkosFFT::Direction::forward,
-                                              /*axis=*/0);
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axis_1(execution_space(), x_c_axis_1, x,
-                                              KokkosFFT::Direction::forward,
-                                              /*axis=*/1);
-      },
-      std::runtime_error);
-
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axis_2(execution_space(), x_c_axis_2, x,
-                                              KokkosFFT::Direction::forward,
-                                              /*axis=*/2);
-      },
-      std::runtime_error);
-}
-
-// Tests for 2D FFT Plans
-template <typename T, typename LayoutType>
-void test_plan_2dfft_2dview() {
-  const int n0 = 10, n1 = 6;
-  using RealView2DType = Kokkos::View<T**, LayoutType, execution_space>;
-  using ComplexView2DType =
-      Kokkos::View<Kokkos::complex<T>**, LayoutType, execution_space>;
-  RealView2DType x("x", n0, n1);
-  ComplexView2DType x_c_axis_0("x_c_axis_0", n0 / 2 + 1, n1),
-      x_c_axis_1("x_c_axis_1", n0, n1 / 2 + 1);
-  ComplexView2DType x_cin("x_cin", n0, n1), x_cout("x_cout", n0, n1);
-
-  // R2C plan
-  KokkosFFT::Plan plan_r2c_axes_0_1(execution_space(), x, x_c_axis_1,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({0, 1}));
-  KokkosFFT::Plan plan_r2c_axes_1_0(execution_space(), x, x_c_axis_0,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({1, 0}));
-
-  // C2R plan
-  KokkosFFT::Plan plan_c2r_axes_0_1(execution_space(), x_c_axis_1, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({0, 1}));
-  KokkosFFT::Plan plan_c2r_axes_1_0(execution_space(), x_c_axis_0, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({1, 0}));
-
-  // C2C plan
-  KokkosFFT::Plan plan_c2c_f_axes_0_1(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({0, 1}));
-  KokkosFFT::Plan plan_c2c_f_axes_1_0(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({1, 0}));
-
-  // Check if errors are correctly raised against wrong direction
-  // Input Real, Output Complex -> must be forward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_0_1(
-            execution_space(), x, x_c_axis_1, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({0, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_1_0(
-            execution_space(), x, x_c_axis_0, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({1, 0}));
-      },
-      std::runtime_error);
-
-  // Input Complex, Output Real -> must be backward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_0_1(
-            execution_space(), x_c_axis_1, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({0, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_1_0(
-            execution_space(), x_c_axis_0, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({1, 0}));
-      },
-      std::runtime_error);
-}
-
-template <typename T, typename LayoutType>
-void test_plan_2dfft_3dview() {
-  const int n0 = 10, n1 = 6, n2 = 8;
-  using RealView3DType = Kokkos::View<T***, LayoutType, execution_space>;
-  using ComplexView3DType =
-      Kokkos::View<Kokkos::complex<T>***, LayoutType, execution_space>;
-
-  RealView3DType x("x", n0, n1, n2);
-  ComplexView3DType x_c_axis_0("x_c_axis_0", n0 / 2 + 1, n1, n2),
-      x_c_axis_1("x_c_axis_1", n0, n1 / 2 + 1, n2),
-      x_c_axis_2("x_c_axis_2", n0, n1, n2 / 2 + 1);
-  ComplexView3DType x_cin("x_cin", n0, n1, n2), x_cout("x_cout", n0, n1, n2);
-
-  // R2C plan
-  KokkosFFT::Plan plan_r2c_axes_0_1(execution_space(), x, x_c_axis_1,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({0, 1}));
-  KokkosFFT::Plan plan_r2c_axes_0_2(execution_space(), x, x_c_axis_2,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({0, 2}));
-  KokkosFFT::Plan plan_r2c_axes_1_0(execution_space(), x, x_c_axis_0,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({1, 0}));
-  KokkosFFT::Plan plan_r2c_axes_1_2(execution_space(), x, x_c_axis_2,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({1, 2}));
-  KokkosFFT::Plan plan_r2c_axes_2_0(execution_space(), x, x_c_axis_0,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({2, 0}));
-  KokkosFFT::Plan plan_r2c_axes_2_1(execution_space(), x, x_c_axis_1,
-                                    KokkosFFT::Direction::forward,
-                                    /*axes=*/axes_type<2>({2, 1}));
-
-  // C2R plan
-  KokkosFFT::Plan plan_c2r_axes_0_1(execution_space(), x_c_axis_1, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({0, 1}));
-  KokkosFFT::Plan plan_c2r_axes_0_2(execution_space(), x_c_axis_2, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({0, 2}));
-  KokkosFFT::Plan plan_c2r_axes_1_0(execution_space(), x_c_axis_0, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({1, 0}));
-  KokkosFFT::Plan plan_c2r_axes_1_2(execution_space(), x_c_axis_2, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({1, 2}));
-  KokkosFFT::Plan plan_c2r_axes_2_0(execution_space(), x_c_axis_0, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({2, 0}));
-  KokkosFFT::Plan plan_c2r_axes_2_1(execution_space(), x_c_axis_1, x,
-                                    KokkosFFT::Direction::backward,
-                                    /*axes=*/axes_type<2>({2, 1}));
-
-  // C2C plan
-  KokkosFFT::Plan plan_c2c_f_axes_0_1(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({0, 1}));
-  KokkosFFT::Plan plan_c2c_f_axes_0_2(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({0, 2}));
-  KokkosFFT::Plan plan_c2c_f_axes_1_0(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({1, 0}));
-  KokkosFFT::Plan plan_c2c_f_axes_1_2(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({1, 2}));
-  KokkosFFT::Plan plan_c2c_f_axes_2_0(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({2, 0}));
-  KokkosFFT::Plan plan_c2c_f_axes_2_1(execution_space(), x_cin, x_cout,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<2>({2, 1}));
-
-  // Check if errors are correctly raised against wrong direction
-  // Input Real, Output Complex -> must be forward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_0_1(
-            execution_space(), x, x_c_axis_1, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({0, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_0_2(
-            execution_space(), x, x_c_axis_2, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({0, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_1_0(
-            execution_space(), x, x_c_axis_0, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({1, 0}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_1_2(
-            execution_space(), x, x_c_axis_2, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({1, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_2_0(
-            execution_space(), x, x_c_axis_0, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({2, 0}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_2_1(
-            execution_space(), x, x_c_axis_1, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<2>({2, 1}));
-      },
-      std::runtime_error);
-
-  // Input Complex, Output Real -> must be backward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_0_1(
-            execution_space(), x_c_axis_1, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({0, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_0_2(
-            execution_space(), x_c_axis_2, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({0, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_1_0(
-            execution_space(), x_c_axis_0, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({1, 0}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_1_2(
-            execution_space(), x_c_axis_2, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({1, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_2_0(
-            execution_space(), x_c_axis_0, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({2, 0}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_2_1(
-            execution_space(), x_c_axis_1, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<2>({2, 1}));
-      },
-      std::runtime_error);
-}
-
-// Tests for 3D FFT Plans
-template <typename T, typename LayoutType>
-void test_plan_3dfft_3dview() {
-  const int n0 = 10, n1 = 6, n2 = 8;
-  using RealView3DType = Kokkos::View<T***, LayoutType, execution_space>;
-  using ComplexView3DType =
-      Kokkos::View<Kokkos::complex<T>***, LayoutType, execution_space>;
-
-  RealView3DType x("x", n0, n1, n2);
-  ComplexView3DType x_c_axis_0("x_c_axis_0", n0 / 2 + 1, n1, n2),
-      x_c_axis_1("x_c_axis_1", n0, n1 / 2 + 1, n2),
-      x_c_axis_2("x_c_axis_2", n0, n1, n2 / 2 + 1);
-  ComplexView3DType x_cin("x_cin", n0, n1, n2), x_cout("x_cout", n0, n1, n2);
-
-  // R2C plan
-  KokkosFFT::Plan plan_r2c_axes_0_1_2(execution_space(), x, x_c_axis_2,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<3>({0, 1, 2}));
-  KokkosFFT::Plan plan_r2c_axes_0_2_1(execution_space(), x, x_c_axis_1,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<3>({0, 2, 1}));
-  KokkosFFT::Plan plan_r2c_axes_1_0_2(execution_space(), x, x_c_axis_2,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<3>({1, 0, 2}));
-  KokkosFFT::Plan plan_r2c_axes_1_2_0(execution_space(), x, x_c_axis_0,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<3>({1, 2, 0}));
-  KokkosFFT::Plan plan_r2c_axes_2_0_1(execution_space(), x, x_c_axis_1,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<3>({2, 0, 1}));
-  KokkosFFT::Plan plan_r2c_axes_2_1_0(execution_space(), x, x_c_axis_0,
-                                      KokkosFFT::Direction::forward,
-                                      /*axes=*/axes_type<3>({2, 1, 0}));
-
-  // C2R plan
-  KokkosFFT::Plan plan_c2r_axes_0_1_2(execution_space(), x_c_axis_2, x,
-                                      KokkosFFT::Direction::backward,
-                                      /*axes=*/axes_type<3>({0, 1, 2}));
-  KokkosFFT::Plan plan_c2r_axes_0_2_1(execution_space(), x_c_axis_1, x,
-                                      KokkosFFT::Direction::backward,
-                                      /*axes=*/axes_type<3>({0, 2, 1}));
-  KokkosFFT::Plan plan_c2r_axes_1_0_2(execution_space(), x_c_axis_2, x,
-                                      KokkosFFT::Direction::backward,
-                                      /*axes=*/axes_type<3>({1, 0, 2}));
-  KokkosFFT::Plan plan_c2r_axes_1_2_0(execution_space(), x_c_axis_0, x,
-                                      KokkosFFT::Direction::backward,
-                                      /*axes=*/axes_type<3>({1, 2, 0}));
-  KokkosFFT::Plan plan_c2r_axes_2_0_1(execution_space(), x_c_axis_1, x,
-                                      KokkosFFT::Direction::backward,
-                                      /*axes=*/axes_type<3>({2, 0, 1}));
-  KokkosFFT::Plan plan_c2r_axes_2_1_0(execution_space(), x_c_axis_0, x,
-                                      KokkosFFT::Direction::backward,
-                                      /*axes=*/axes_type<3>({2, 1, 0}));
-
-  // C2C plan
-  KokkosFFT::Plan plan_c2c_f_axes_0_1_2(execution_space(), x_cin, x_cout,
-                                        KokkosFFT::Direction::forward,
-                                        /*axes=*/axes_type<3>({0, 1, 2}));
-  KokkosFFT::Plan plan_c2c_f_axes_0_2_1(execution_space(), x_cin, x_cout,
-                                        KokkosFFT::Direction::forward,
-                                        /*axes=*/axes_type<3>({0, 2, 1}));
-  KokkosFFT::Plan plan_c2c_f_axes_1_0_2(execution_space(), x_cin, x_cout,
-                                        KokkosFFT::Direction::forward,
-                                        /*axes=*/axes_type<3>({1, 0, 2}));
-  KokkosFFT::Plan plan_c2c_f_axes_1_2_0(execution_space(), x_cin, x_cout,
-                                        KokkosFFT::Direction::forward,
-                                        /*axes=*/axes_type<3>({1, 2, 0}));
-  KokkosFFT::Plan plan_c2c_f_axes_2_0_1(execution_space(), x_cin, x_cout,
-                                        KokkosFFT::Direction::forward,
-                                        /*axes=*/axes_type<3>({2, 0, 1}));
-  KokkosFFT::Plan plan_c2c_f_axes_2_1_0(execution_space(), x_cin, x_cout,
-                                        KokkosFFT::Direction::forward,
-                                        /*axes=*/axes_type<3>({2, 1, 0}));
-
-  // Check if errors are correctly raised against wrong direction
-  // Input Real, Output Complex -> must be forward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_0_1_2(
-            execution_space(), x, x_c_axis_2, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<3>({0, 1, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_0_2_1(
-            execution_space(), x, x_c_axis_1, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<3>({0, 2, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_1_0_2(
-            execution_space(), x, x_c_axis_2, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<3>({1, 0, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_1_2_0(
-            execution_space(), x, x_c_axis_0, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<3>({1, 2, 0}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_2_0_1(
-            execution_space(), x, x_c_axis_1, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<3>({2, 0, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_r2c_axes_2_1_0(
-            execution_space(), x, x_c_axis_0, KokkosFFT::Direction::backward,
-            /*axes=*/axes_type<3>({2, 1, 0}));
-      },
-      std::runtime_error);
-
-  // Input Complex, Output Real -> must be backward plan
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_0_1_2(
-            execution_space(), x_c_axis_2, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<3>({0, 1, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_0_2_1(
-            execution_space(), x_c_axis_1, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<3>({0, 2, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_1_0_2(
-            execution_space(), x_c_axis_2, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<3>({1, 0, 2}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_1_2_0(
-            execution_space(), x_c_axis_0, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<3>({1, 2, 0}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_2_0_1(
-            execution_space(), x_c_axis_1, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<3>({2, 0, 1}));
-      },
-      std::runtime_error);
-  EXPECT_THROW(
-      {
-        KokkosFFT::Plan wrong_plan_c2r_axes_2_1_0(
-            execution_space(), x_c_axis_0, x, KokkosFFT::Direction::forward,
-            /*axes=*/axes_type<3>({2, 1, 0}));
-      },
-      std::runtime_error);
+/// \brief Check the plans of a DIM-dimensional FFT for all the axes of a View
+/// of rank Rank, counted from the start and from the end
+template <typename T, typename LayoutType, std::size_t DIM, std::size_t Rank>
+void test_plans_on_all_axes(const std::array<std::size_t, Rank>& extents) {
+  for (const auto& axes : ordered_axes<DIM, Rank>()) {
+    check_plans_on_axes<T, LayoutType>(extents, axes);
+    check_plans_on_axes<T, LayoutType>(extents, negative(axes, Rank));
+  }
 }
 
 // Tests for overlapping input/output Views
@@ -863,7 +266,7 @@ void test_plan_1dfft_1dview_overlap() {
   exec.fence();
 
   const double atol = std::same_as<T, float> ? 1.0e-6 : 1.0e-12;
-  EXPECT_TRUE(allclose(exec, out_adjacent, out_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_adjacent, out_ref, 1.e-5, atol);
 
   // Plans executed with Views whose placement differs from the plan
   ComplexView1DType a("a", n), b("b", n), a_alias(a.data(), n);
@@ -895,7 +298,7 @@ void test_plan_1dfft_1dview_overlap() {
   KokkosFFT::execute(plan_ref, c_ref, c_hat_ref);
   KokkosFFT::execute(plan_null, c, c);
   exec.fence();
-  EXPECT_TRUE(allclose(exec, c, c_hat_ref, 1.e-5, atol));
+  KOKKOSFFT_EXPECT_ALLCLOSE(c, c_hat_ref, 1.e-5, atol);
   EXPECT_THROW(KokkosFFT::execute(plan_null, a, b), std::runtime_error);
 }
 
@@ -923,7 +326,7 @@ TYPED_TEST(Plans1D, 1DFFT_1DView) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_plan_1dfft_1dview<float_type, layout_type>();
+  test_plans_on_all_axes<float_type, layout_type, 1, 1>({30});
 }
 
 // Tests for 1D batched FFT plan on 2D View
@@ -931,7 +334,7 @@ TYPED_TEST(Plans1D, 1DFFT_batched_2DView) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_plan_1dfft_2dview<float_type, layout_type>();
+  test_plans_on_all_axes<float_type, layout_type, 1, 2>({10, 6});
 }
 
 // Tests for 1D batched FFT plan on 3D View
@@ -939,7 +342,7 @@ TYPED_TEST(Plans1D, 1DFFT_batched_3DView) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_plan_1dfft_3dview<float_type, layout_type>();
+  test_plans_on_all_axes<float_type, layout_type, 1, 3>({10, 6, 8});
 }
 
 // Tests for 2D FFT plan on 2D View
@@ -947,7 +350,7 @@ TYPED_TEST(Plans2D, 2DFFT_2DView) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_plan_2dfft_2dview<float_type, layout_type>();
+  test_plans_on_all_axes<float_type, layout_type, 2, 2>({10, 6});
 }
 
 // Tests for 2D batched FFT plan on 3D View
@@ -955,7 +358,7 @@ TYPED_TEST(Plans2D, 2DFFT_3DView) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_plan_2dfft_3dview<float_type, layout_type>();
+  test_plans_on_all_axes<float_type, layout_type, 2, 3>({10, 6, 8});
 }
 
 // Tests for 3D FFT plan on 3D View
@@ -963,7 +366,7 @@ TYPED_TEST(Plans3D, 3DFFT_3DView) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_plan_3dfft_3dview<float_type, layout_type>();
+  test_plans_on_all_axes<float_type, layout_type, 3, 3>({10, 6, 8});
 }
 
 // Tests for 1D FFT plans on overlapping input/output Views

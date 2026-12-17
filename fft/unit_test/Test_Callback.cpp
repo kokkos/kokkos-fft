@@ -329,7 +329,7 @@ void test_load_callback_1d(const int n, const int original_size) {
   KokkosFFT::execute(plan_ref, x_ref, x_out_ref);
   Kokkos::fence();
 
-  EXPECT_THAT(x_out, KokkosFFT::Testing::allclose(x_out_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_out, x_out_ref, 1.e-5, 1.e-12);
 }
 
 // Cropping store callback on a transform of length n whose output has
@@ -383,8 +383,7 @@ void test_store_callback_1d(const int n, const int original_size) {
   // crop_store_callback above).
   auto out_sub     = Kokkos::subview(out, std::make_pair(0, original_size));
   auto out_ref_sub = Kokkos::subview(out_ref, std::make_pair(0, original_size));
-  EXPECT_THAT(out_sub,
-              KokkosFFT::Testing::allclose(out_ref_sub, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(out_sub, out_ref_sub, 1.e-5, 1.e-12);
 }
 
 // End-to-end: forward transform with the zero-padding load callback, then
@@ -438,7 +437,7 @@ void test_load_store_roundtrip_1d(const int n, const int original_size) {
   // user actually cared about.
   auto x_out_sub = Kokkos::subview(x_out, std::make_pair(0, original_size));
   auto x_sub     = Kokkos::subview(x, std::make_pair(0, original_size));
-  EXPECT_THAT(x_out_sub, KokkosFFT::Testing::allclose(x_sub, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x_out_sub, x_sub, 1.e-5, 1.e-12);
 }
 
 // A plan may have one load and one store callback set independently, each

@@ -366,8 +366,7 @@ void test_padding() {
     make_padded(x, x_padded_ref);
     KokkosFFT::Impl::crop_or_pad(exec, x, x_padded);
     exec.fence();
-    EXPECT_THAT(x_padded,
-                KokkosFFT::Testing::allclose(x_padded_ref, 1.e-5, 1.e-12));
+    KOKKOSFFT_EXPECT_ALLCLOSE(x_padded, x_padded_ref, 1.e-5, 1.e-12);
   }
 }
 
@@ -390,7 +389,7 @@ void test_padding_overlap() {
   Kokkos::deep_copy(x_ref, x);
   EXPECT_NO_THROW(KokkosFFT::Impl::crop_or_pad(exec, x, x));
   exec.fence();
-  EXPECT_THAT(x, KokkosFFT::Testing::allclose(x_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(x, x_ref, 1.e-5, 1.e-12);
 
   // The same data and extents: identical only if the strides (layouts) match
   ViewLayout2type x_same_extents(x.data(), n0, n1);
@@ -425,8 +424,7 @@ void test_padding_overlap() {
   Kokkos::deep_copy(dst_ref, src);
   EXPECT_NO_THROW(KokkosFFT::Impl::crop_or_pad(exec, src, dst_adjacent));
   exec.fence();
-  EXPECT_THAT(dst_adjacent,
-              KokkosFFT::Testing::allclose(dst_ref, 1.e-5, 1.e-12));
+  KOKKOSFFT_EXPECT_ALLCLOSE(dst_adjacent, dst_ref, 1.e-5, 1.e-12);
 }
 
 }  // namespace
