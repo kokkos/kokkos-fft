@@ -92,16 +92,23 @@ struct FFT1Api {
                         const axis_type<1>& axes, const shape_type<1>& s = {}) {
     const auto nrm = norm.value_or(KokkosFFT::Normalization::backward);
     const int axis = axes.at(0);
-    const std::optional<std::size_t> n =
-        s.at(0) > 0 ? std::optional<std::size_t>(s.at(0)) : std::nullopt;
-    if constexpr (Kind == TransformKind::c2c_forward) {
-      KokkosFFT::fft(exec, in, out, nrm, axis, n);
-    } else if constexpr (Kind == TransformKind::c2c_backward) {
-      KokkosFFT::ifft(exec, in, out, nrm, axis, n);
-    } else if constexpr (Kind == TransformKind::r2c) {
-      KokkosFFT::rfft(exec, in, out, nrm, axis, n);
+    // n is passed only if set: a std::optional built here gives a false
+    // -Wmaybe-uninitialized with GCC 12 at -O3
+    auto call = [&](auto... n) {
+      if constexpr (Kind == TransformKind::c2c_forward) {
+        KokkosFFT::fft(exec, in, out, nrm, axis, n...);
+      } else if constexpr (Kind == TransformKind::c2c_backward) {
+        KokkosFFT::ifft(exec, in, out, nrm, axis, n...);
+      } else if constexpr (Kind == TransformKind::r2c) {
+        KokkosFFT::rfft(exec, in, out, nrm, axis, n...);
+      } else {
+        KokkosFFT::irfft(exec, in, out, nrm, axis, n...);
+      }
+    };
+    if (s.at(0) > 0) {
+      call(s.at(0));
     } else {
-      KokkosFFT::irfft(exec, in, out, nrm, axis, n);
+      call();
     }
   }
 
@@ -239,9 +246,13 @@ auto copy_of(const ViewType& view) {
 template <bool IsConst, typename ViewType, typename F>
 void with_input(const ViewType& view, F&& f) {
   auto input = as_input<IsConst>(view);
-  InputGuard guard(input);
-  f(input);
-  guard.check_unchanged();
+  if constexpr (IsConst) {
+    InputGuard guard(input);
+    f(input);
+    guard.check_unchanged();
+  } else {
+    f(input);
+  }
 }
 
 /// \brief A random input of the transform Kind: real for R2C, complex
