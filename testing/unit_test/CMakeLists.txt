@@ -11,6 +11,7 @@ add_executable(
   Test_FindErrors.cpp
   Test_PrintErrors.cpp
   Test_Allclose.cpp
+  Test_PrintView.cpp
   Test_TypeCartesianProduct.cpp
   Test_AlmostEqualNulp.cpp
 )

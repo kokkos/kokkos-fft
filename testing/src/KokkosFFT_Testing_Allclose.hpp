@@ -5,6 +5,7 @@
 #ifndef KOKKOSFFT_TESTING_ALLCLOSE_HPP
 #define KOKKOSFFT_TESTING_ALLCLOSE_HPP
 
+#include <utility>
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 #include <Kokkos_Core.hpp>
@@ -12,6 +13,7 @@
 #include "KokkosFFT_Testing_AlmostEqual.hpp"
 #include "KokkosFFT_Testing_CountErrors.hpp"
 #include "KokkosFFT_Testing_PrintErrors.hpp"
+#include "KokkosFFT_Testing_PrintView.hpp"
 
 namespace KokkosFFT {
 namespace Testing {
@@ -71,49 +73,107 @@ inline bool allclose_impl(testing::MatchResultListener* listener,
   *listener << error_str;
   return false;
 }
-}  // namespace Impl
 
+/// \brief The View itself, unwrapped from a ViewRef
+template <typename ViewType>
+const ViewType& unwrap_view(const ViewType& view) {
+  return view;
+}
+
+template <typename ViewType>
+const ViewType& unwrap_view(const ViewRef<ViewType>& ref) {
+  return ref.view;
+}
+
+// The matchers: arg and expected are Views or ViewRefs. Their descriptions
+// print expected, which allclose below passes as a ViewRef.
 MATCHER_P4(allclose, expected, rtol, atol, max_displayed_errors, "") {
-  return Impl::allclose_impl(result_listener, arg, expected, rtol, atol,
-                             max_displayed_errors);
+  return allclose_impl(result_listener, unwrap_view(arg), unwrap_view(expected),
+                       rtol, atol, max_displayed_errors);
 }
 
 MATCHER_P3(allclose, expected, rtol, atol, "") {
-  return Impl::allclose_impl(result_listener, arg, expected, rtol, atol, 3);
+  return allclose_impl(result_listener, unwrap_view(arg), unwrap_view(expected),
+                       rtol, atol, 3);
 }
 
 MATCHER_P2(allclose, expected, rtol, "") {
-  return Impl::allclose_impl(result_listener, arg, expected, rtol, 1.0e-8, 3);
+  return allclose_impl(result_listener, unwrap_view(arg), unwrap_view(expected),
+                       rtol, 1.0e-8, 3);
 }
 
 MATCHER_P(allclose, expected, "") {
-  return Impl::allclose_impl(result_listener, arg, expected, 1.0e-5, 1.0e-8, 3);
+  return allclose_impl(result_listener, unwrap_view(arg), unwrap_view(expected),
+                       1.0e-5, 1.0e-8, 3);
 }
+}  // namespace Impl
+
+/// \brief Matches a Kokkos View, or a ViewRef to one, that is close to
+/// expected element-wise: |actual - expected| <= atol or
+/// |actual - expected| <= rtol * |expected|.
+///
+/// The failure message describes expected (label, extents, layout) instead of
+/// printing its bytes; use KOKKOSFFT_EXPECT_ALLCLOSE or
+/// KOKKOSFFT_ASSERT_ALLCLOSE to describe the actual View as well.
+///
+/// \tparam ExpectedType The type of the expected Kokkos View
+/// \param[in] expected The expected (reference) Kokkos View
+/// \param[in] args rtol (default 1.e-5), atol (default 1.e-8) and
+/// max_displayed_errors (default 3), each optional in this order
+template <KokkosView ExpectedType, typename... Args>
+  requires(sizeof...(Args) <= 3)
+auto allclose(const ExpectedType& expected, const Args&... args) {
+  return Impl::allclose(view_ref(expected), args...);
+}
+
+namespace Impl {
+/// \brief A predicate-formatter for EXPECT_PRED_FORMAT1 that applies matcher
+/// to the actual View wrapped in a ViewRef, so that the message describes
+/// it. This is what EXPECT_THAT(view_ref(actual), matcher) does, except that
+/// the message shows the source text of actual, not of view_ref(actual).
+///
+/// \tparam MatcherType The type of the matcher
+/// \param[in] matcher The matcher
+template <typename MatcherType>
+auto view_ref_formatter(MatcherType matcher) {
+  return
+      [formatter = ::testing::internal::MakePredicateFormatterFromMatcher(
+           std::move(matcher))](const char* actual_text, const auto& actual) {
+        return formatter(actual_text, view_ref(actual));
+      };
+}
+}  // namespace Impl
 
 }  // namespace Testing
 }  // namespace KokkosFFT
 
 /// \brief Expects that the Kokkos View actual is close to expected, i.e.
-/// EXPECT_THAT(actual, KokkosFFT::Testing::allclose(expected, ...)). On
-/// failure, the test continues.
+/// EXPECT_THAT(actual, KokkosFFT::Testing::allclose(expected, ...)), with
+/// actual wrapped in a ViewRef so that the message describes it. On failure,
+/// the test continues.
 ///
 /// The arguments after actual are those of the allclose matcher:
 /// expected[, rtol[, atol[, max_displayed_errors]]].
 ///
 /// Example: KOKKOSFFT_EXPECT_ALLCLOSE(out, out_ref, 1.e-5, 1.e-12);
-#define KOKKOSFFT_EXPECT_ALLCLOSE(actual, ...) \
-  EXPECT_THAT(actual, ::KokkosFFT::Testing::allclose(__VA_ARGS__))
+#define KOKKOSFFT_EXPECT_ALLCLOSE(actual, ...)                          \
+  EXPECT_PRED_FORMAT1(::KokkosFFT::Testing::Impl::view_ref_formatter(   \
+                          ::KokkosFFT::Testing::allclose(__VA_ARGS__)), \
+                      actual)
 
 /// \brief Asserts that the Kokkos View actual is close to expected, i.e.
-/// ASSERT_THAT(actual, KokkosFFT::Testing::allclose(expected, ...)). On
-/// failure, the current function returns, so it can only be used in
-/// functions returning void.
+/// ASSERT_THAT(actual, KokkosFFT::Testing::allclose(expected, ...)), with
+/// actual wrapped in a ViewRef so that the message describes it. On failure,
+/// the current function returns, so it can only be used in functions
+/// returning void.
 ///
 /// The arguments after actual are those of the allclose matcher:
 /// expected[, rtol[, atol[, max_displayed_errors]]].
 ///
 /// Example: KOKKOSFFT_ASSERT_ALLCLOSE(out, out_ref, 1.e-5, 1.e-12);
-#define KOKKOSFFT_ASSERT_ALLCLOSE(actual, ...) \
-  ASSERT_THAT(actual, ::KokkosFFT::Testing::allclose(__VA_ARGS__))
+#define KOKKOSFFT_ASSERT_ALLCLOSE(actual, ...)                          \
+  ASSERT_PRED_FORMAT1(::KokkosFFT::Testing::Impl::view_ref_formatter(   \
+                          ::KokkosFFT::Testing::allclose(__VA_ARGS__)), \
+                      actual)
 
 #endif
