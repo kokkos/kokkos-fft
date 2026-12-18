@@ -93,4 +93,27 @@ MATCHER_P(allclose, expected, "") {
 }  // namespace Testing
 }  // namespace KokkosFFT
 
+/// \brief Expects that the Kokkos View actual is close to expected, i.e.
+/// EXPECT_THAT(actual, KokkosFFT::Testing::allclose(expected, ...)). On
+/// failure, the test continues.
+///
+/// The arguments after actual are those of the allclose matcher:
+/// expected[, rtol[, atol[, max_displayed_errors]]].
+///
+/// Example: KOKKOSFFT_EXPECT_ALLCLOSE(out, out_ref, 1.e-5, 1.e-12);
+#define KOKKOSFFT_EXPECT_ALLCLOSE(actual, ...) \
+  EXPECT_THAT(actual, ::KokkosFFT::Testing::allclose(__VA_ARGS__))
+
+/// \brief Asserts that the Kokkos View actual is close to expected, i.e.
+/// ASSERT_THAT(actual, KokkosFFT::Testing::allclose(expected, ...)). On
+/// failure, the current function returns, so it can only be used in
+/// functions returning void.
+///
+/// The arguments after actual are those of the allclose matcher:
+/// expected[, rtol[, atol[, max_displayed_errors]]].
+///
+/// Example: KOKKOSFFT_ASSERT_ALLCLOSE(out, out_ref, 1.e-5, 1.e-12);
+#define KOKKOSFFT_ASSERT_ALLCLOSE(actual, ...) \
+  ASSERT_THAT(actual, ::KokkosFFT::Testing::allclose(__VA_ARGS__))
+
 #endif
