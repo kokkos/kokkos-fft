@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
-add_executable(unit-tests-kokkos-fft-core Test_Main.cpp Test_Plans.cpp Test_Transform.cpp)
+add_executable(unit-tests-kokkos-fft-core Test_Main.cpp Test_Plans.cpp Test_Transform.cpp Test_Utils.cpp)
 kokkosfft_set_language(unit-tests-kokkos-fft-core)
 target_link_libraries(unit-tests-kokkos-fft-core PUBLIC KokkosFFT::fft KokkosFFT::testing GTest::gtest GTest::gmock)
 
