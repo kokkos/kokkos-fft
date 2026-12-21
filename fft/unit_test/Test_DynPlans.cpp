@@ -2,8 +2,12 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
+#include <algorithm>
+#include <array>
 #include <concepts>
+#include <cstddef>
 #include <stdexcept>
+#include <utility>
 #include <gtest/gtest.h>
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Random.hpp>
@@ -21,9 +25,6 @@ using execution_space = Kokkos::DefaultExecutionSpace;
 #else
 using execution_space = Kokkos::DefaultHostExecutionSpace;
 #endif
-
-template <std::size_t DIM>
-using axes_type = std::array<int, DIM>;
 
 using test_types = ::testing::Types<std::pair<float, Kokkos::LayoutLeft>,
                                     std::pair<float, Kokkos::LayoutRight>,
@@ -48,61 +49,49 @@ struct CompileTestDynPlan : public ::testing::Test {
   }
 };
 
-// Basically the same fixtures, used for labeling tests
 template <typename T>
-struct TestGetWorkSpaceSize : public ::testing::Test {
-  using float_type  = typename T::first_type;
-  using layout_type = typename T::second_type;
-};
-
-template <typename T>
-struct TestDynPlans1D : public ::testing::Test {
+struct TestDynPlans : public ::testing::Test {
   using float_type   = typename T::first_type;
   using complex_type = Kokkos::complex<float_type>;
   using layout_type  = typename T::second_type;
 };
 
+// The same fixture, kept for the names of the workspace tests
 template <typename T>
-struct TestDynPlans2D : public ::testing::Test {
-  using float_type   = typename T::first_type;
-  using complex_type = Kokkos::complex<float_type>;
-  using layout_type  = typename T::second_type;
-};
+struct TestGetWorkSpaceSize : public TestDynPlans<T> {};
 
-template <typename T>
-struct TestDynPlans3D : public ::testing::Test {
-  using float_type   = typename T::first_type;
-  using complex_type = Kokkos::complex<float_type>;
-  using layout_type  = typename T::second_type;
-};
+/// \brief Runs check.template operator()<Rank>() for every Rank in
+/// [FFT_DIM, 8], the ranks of the Views of an FFT_DIM-dimensional DynPlan
+template <std::size_t FFT_DIM, typename F>
+void for_each_rank(F&& check) {
+  [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+    (check.template operator()<FFT_DIM + Is>(), ...);
+  }(std::make_index_sequence<9 - FFT_DIM>{});
+}
 
-template <typename LayoutType, std::size_t DIM, std::size_t FFT_DIM>
-auto get_in_out_extents(const bool is_R2C) {
-  std::array<std::size_t, DIM> in_extents{};
-  for (std::size_t i = 0; i < in_extents.size(); i++) {
-    in_extents.at(i) = i % 2 == 0 ? 6 : 5;
+/// \brief Extents of the input View of rank DIM
+template <std::size_t DIM>
+std::array<std::size_t, DIM> input_extents() {
+  std::array<std::size_t, DIM> extents{};
+  for (std::size_t i = 0; i < extents.size(); i++) {
+    extents.at(i) = i % 2 == 0 ? 6 : 5;
   }
+  return extents;
+}
 
-  int inner_most_axis =
-      std::is_same_v<LayoutType, typename Kokkos::LayoutLeft> ? 0 : (DIM - 1);
-
-  std::array<std::size_t, DIM> out_extents = in_extents;
-  out_extents.at(inner_most_axis) = KokkosFFT::Impl::extent_after_transform(
-      in_extents.at(inner_most_axis), is_R2C);
-
-  if constexpr (FFT_DIM == 1) {
-    return std::make_tuple(in_extents, out_extents, inner_most_axis);
+/// \brief The FFT_DIM innermost axes that a DynPlan transforms, the innermost
+/// one last
+template <typename LayoutType, std::size_t FFT_DIM>
+KokkosFFT::axis_type<FFT_DIM> innermost_axes() {
+  KokkosFFT::axis_type<FFT_DIM> axes;
+  if constexpr (std::is_same_v<LayoutType, typename Kokkos::LayoutLeft>) {
+    axes = KokkosFFT::Impl::index_sequence<int, FFT_DIM, 0>();
+    std::reverse(axes.begin(), axes.end());
   } else {
-    KokkosFFT::axis_type<FFT_DIM> axes;
-    if constexpr (std::is_same_v<LayoutType, typename Kokkos::LayoutLeft>) {
-      axes = KokkosFFT::Impl::index_sequence<int, FFT_DIM, 0>();
-      std::reverse(axes.begin(), axes.end());
-    } else {
-      axes = KokkosFFT::Impl::index_sequence<int, FFT_DIM,
-                                             -static_cast<int>(FFT_DIM)>();
-    }
-    return std::make_tuple(in_extents, out_extents, axes);
+    axes = KokkosFFT::Impl::index_sequence<int, FFT_DIM,
+                                           -static_cast<int>(FFT_DIM)>();
   }
+  return axes;
 }
 
 // Tests for execution space
@@ -151,23 +140,17 @@ void test_dynplan_constructible() {
 
 template <typename T, typename LayoutType, std::size_t DIM, std::size_t FFT_DIM>
 void test_get_required_workspace_size() {
-  using complex_type   = Kokkos::complex<T>;
-  using view_data_type = KokkosFFT::Impl::add_pointer_n_t<T, DIM>;
-  using complex_view_data_type =
-      KokkosFFT::Impl::add_pointer_n_t<complex_type, DIM>;
-  using ViewType = Kokkos::View<view_data_type, LayoutType, execution_space>;
-  using ComplexViewType =
-      Kokkos::View<complex_view_data_type, LayoutType, execution_space>;
-  [[maybe_unused]] auto [in_extents, out_extents, axes] =
-      get_in_out_extents<LayoutType, DIM, FFT_DIM>(true);
+  SCOPED_TRACE(::testing::Message()
+               << "rank = " << DIM << ", fft_dim = " << FFT_DIM);
+  using complex_type    = Kokkos::complex<T>;
+  const auto in_extents = input_extents<DIM>();
+  const auto out_extents =
+      r2c_extents(in_extents, innermost_axes<LayoutType, FFT_DIM>());
 
-  // Make a reference with a basic-API
-  auto in_layout  = KokkosFFT::Impl::create_layout<LayoutType>(in_extents);
-  auto out_layout = KokkosFFT::Impl::create_layout<LayoutType>(out_extents);
-  ViewType u("u", in_layout), u_inv("u_inv", in_layout),
-      u_ref("u_ref", in_layout);
-  ComplexViewType u_hat("u_hat", out_layout),
-      u_hat_ref("u_hat_ref", out_layout);
+  auto u     = make_view<T, LayoutType, execution_space>("u", in_extents);
+  auto u_inv = make_view<T, LayoutType, execution_space>("u_inv", in_extents);
+  auto u_hat = make_view<complex_type, LayoutType, execution_space>(
+      "u_hat", out_extents);
 
   // Calculate with DynPlan
   execution_space exec;
@@ -204,38 +187,34 @@ void test_get_required_workspace_size() {
 
 template <typename T, typename LayoutType, std::size_t DIM, std::size_t FFT_DIM>
 void test_dynplan() {
-  using float_type     = KokkosFFT::Impl::base_floating_point_type<T>;
-  using complex_type   = Kokkos::complex<float_type>;
-  using view_data_type = KokkosFFT::Impl::add_pointer_n_t<T, DIM>;
-  using complex_view_data_type =
-      KokkosFFT::Impl::add_pointer_n_t<complex_type, DIM>;
-  using ViewType = Kokkos::View<view_data_type, LayoutType, execution_space>;
-  using ComplexViewType =
-      Kokkos::View<complex_view_data_type, LayoutType, execution_space>;
-  constexpr bool is_R2C = KokkosFFT::Impl::is_real_v<T>;
-  auto [in_extents, out_extents, axes] =
-      get_in_out_extents<LayoutType, DIM, FFT_DIM>(is_R2C);
+  SCOPED_TRACE(::testing::Message()
+               << "rank = " << DIM << ", fft_dim = " << FFT_DIM);
+  using float_type       = KokkosFFT::Impl::base_floating_point_type<T>;
+  using complex_type     = Kokkos::complex<float_type>;
+  constexpr bool is_R2C  = KokkosFFT::Impl::is_real_v<T>;
+  const auto in_extents  = input_extents<DIM>();
+  const auto axes        = innermost_axes<LayoutType, FFT_DIM>();
+  const auto out_extents = is_R2C ? r2c_extents(in_extents, axes) : in_extents;
+
+  auto u     = make_view<T, LayoutType, execution_space>("u", in_extents);
+  auto u_inv = make_view<T, LayoutType, execution_space>("u_inv", in_extents);
+  auto u_hat = make_view<complex_type, LayoutType, execution_space>(
+      "u_hat", out_extents);
+  auto u_hat_ref = make_view<complex_type, LayoutType, execution_space>(
+      "u_hat_ref", out_extents);
 
   // Make a reference with a basic-API
-  auto in_layout  = KokkosFFT::Impl::create_layout<LayoutType>(in_extents);
-  auto out_layout = KokkosFFT::Impl::create_layout<LayoutType>(out_extents);
-  ViewType u("u", in_layout), u_inv("u_inv", in_layout),
-      u_ref("u_ref", in_layout);
-  ComplexViewType u_hat("u_hat", out_layout),
-      u_hat_ref("u_hat_ref", out_layout);
-
-  // Initialization
   execution_space exec;
-  Kokkos::Random_XorShift64_Pool<> random_pool(/*seed=*/12345);
+  Kokkos::Random_XorShift64_Pool<execution_space> random_pool(/*seed=*/12345);
   Kokkos::fill_random(exec, u, random_pool, 1.0);
   exec.fence();
-  Kokkos::deep_copy(u_ref, u);
+  InputGuard guard(u);
 
   KokkosFFT::Plan plan(exec, u, u_hat_ref, KokkosFFT::Direction::forward, axes);
   KokkosFFT::execute(plan, u, u_hat_ref, KokkosFFT::Normalization::backward);
 
-  // Since HIP FFT destructs the input data, we need to recover the input data
-  Kokkos::deep_copy(u, u_ref);
+  // Some backends (e.g. hipFFT) overwrite the input: restore it
+  guard.restore();
 
   // Calculate with DynPlan
   KokkosFFT::DynPlan plan_f(exec, u, u_hat, KokkosFFT::Direction::forward,
@@ -265,7 +244,7 @@ void test_dynplan() {
 
   KokkosFFT::execute(plan_b, u_hat, u_inv);
   exec.fence();
-  KOKKOSFFT_EXPECT_ALLCLOSE(u_inv, u_ref, 1.e-5, atol);
+  KOKKOSFFT_EXPECT_ALLCLOSE(u_inv, guard.original(), 1.e-5, atol);
 
   // Check if errors are correctly raised against too small buffer size
   if (workspace_size > 0) {
@@ -349,9 +328,7 @@ void test_dynplan_overlap() {
 
 TYPED_TEST_SUITE(CompileTestDynPlan, execution_spaces);
 TYPED_TEST_SUITE(TestGetWorkSpaceSize, test_types);
-TYPED_TEST_SUITE(TestDynPlans1D, test_types);
-TYPED_TEST_SUITE(TestDynPlans2D, test_types);
-TYPED_TEST_SUITE(TestDynPlans3D, test_types);
+TYPED_TEST_SUITE(TestDynPlans, test_types);
 
 // Tests for plan constructiblility
 TYPED_TEST(CompileTestDynPlan, is_constrcutrible) {
@@ -364,345 +341,91 @@ TYPED_TEST(CompileTestDynPlan, is_constrcutrible) {
                              complex_type>();
 }
 
-// Tests for get_required_workspace_size
+// Tests for get_required_workspace_size on Views of rank FFT_DIM to 8
 TYPED_TEST(TestGetWorkSpaceSize, FFT1D) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_get_required_workspace_size<float_type, layout_type, 1, 1>();
-  test_get_required_workspace_size<float_type, layout_type, 2, 1>();
-  test_get_required_workspace_size<float_type, layout_type, 3, 1>();
-  test_get_required_workspace_size<float_type, layout_type, 4, 1>();
-  test_get_required_workspace_size<float_type, layout_type, 5, 1>();
-  test_get_required_workspace_size<float_type, layout_type, 6, 1>();
-  test_get_required_workspace_size<float_type, layout_type, 7, 1>();
-  test_get_required_workspace_size<float_type, layout_type, 8, 1>();
+  for_each_rank<1>([]<std::size_t Rank>() {
+    test_get_required_workspace_size<float_type, layout_type, Rank, 1>();
+  });
 }
 
 TYPED_TEST(TestGetWorkSpaceSize, FFT2D) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_get_required_workspace_size<float_type, layout_type, 2, 2>();
-  test_get_required_workspace_size<float_type, layout_type, 3, 2>();
-  test_get_required_workspace_size<float_type, layout_type, 4, 2>();
-  test_get_required_workspace_size<float_type, layout_type, 5, 2>();
-  test_get_required_workspace_size<float_type, layout_type, 6, 2>();
-  test_get_required_workspace_size<float_type, layout_type, 7, 2>();
-  test_get_required_workspace_size<float_type, layout_type, 8, 2>();
+  for_each_rank<2>([]<std::size_t Rank>() {
+    test_get_required_workspace_size<float_type, layout_type, Rank, 2>();
+  });
 }
 
 TYPED_TEST(TestGetWorkSpaceSize, FFT3D) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_get_required_workspace_size<float_type, layout_type, 3, 3>();
-  test_get_required_workspace_size<float_type, layout_type, 4, 3>();
-  test_get_required_workspace_size<float_type, layout_type, 5, 3>();
-  test_get_required_workspace_size<float_type, layout_type, 6, 3>();
-  test_get_required_workspace_size<float_type, layout_type, 7, 3>();
-  test_get_required_workspace_size<float_type, layout_type, 8, 3>();
+  for_each_rank<3>([]<std::size_t Rank>() {
+    test_get_required_workspace_size<float_type, layout_type, Rank, 3>();
+  });
 }
 
-// Tests for 1D FFTs
-TYPED_TEST(TestDynPlans1D, View1D_R2C) {
-  using float_type  = typename TestFixture::float_type;
+// Tests for DynPlans on Views of rank FFT_DIM to 8
+TYPED_TEST(TestDynPlans, FFT1D_R2C) {
+  using value_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_dynplan<float_type, layout_type, 1, 1>();
+  for_each_rank<1>([]<std::size_t Rank>() {
+    test_dynplan<value_type, layout_type, Rank, 1>();
+  });
 }
 
-TYPED_TEST(TestDynPlans1D, View1D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
+TYPED_TEST(TestDynPlans, FFT1D_C2C) {
+  using value_type  = typename TestFixture::complex_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_dynplan<float_type, layout_type, 1, 1>();
+  for_each_rank<1>([]<std::size_t Rank>() {
+    test_dynplan<value_type, layout_type, Rank, 1>();
+  });
 }
 
-TYPED_TEST(TestDynPlans1D, View2D_R2C) {
-  using float_type  = typename TestFixture::float_type;
+TYPED_TEST(TestDynPlans, FFT2D_R2C) {
+  using value_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_dynplan<float_type, layout_type, 2, 1>();
+  for_each_rank<2>([]<std::size_t Rank>() {
+    test_dynplan<value_type, layout_type, Rank, 2>();
+  });
 }
 
-TYPED_TEST(TestDynPlans1D, View2D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
+TYPED_TEST(TestDynPlans, FFT2D_C2C) {
+  using value_type  = typename TestFixture::complex_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_dynplan<float_type, layout_type, 2, 1>();
+  for_each_rank<2>([]<std::size_t Rank>() {
+    test_dynplan<value_type, layout_type, Rank, 2>();
+  });
 }
 
-TYPED_TEST(TestDynPlans1D, View3D_R2C) {
-  using float_type  = typename TestFixture::float_type;
+TYPED_TEST(TestDynPlans, FFT3D_R2C) {
+  using value_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_dynplan<float_type, layout_type, 3, 1>();
+  for_each_rank<3>([]<std::size_t Rank>() {
+    test_dynplan<value_type, layout_type, Rank, 3>();
+  });
 }
 
-TYPED_TEST(TestDynPlans1D, View3D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
+TYPED_TEST(TestDynPlans, FFT3D_C2C) {
+  using value_type  = typename TestFixture::complex_type;
   using layout_type = typename TestFixture::layout_type;
 
-  test_dynplan<float_type, layout_type, 3, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View4D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 4, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View4D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 4, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View5D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 5, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View5D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 5, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View6D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 6, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View6D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 6, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View7D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 7, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View7D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 7, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View8D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 8, 1>();
-}
-
-TYPED_TEST(TestDynPlans1D, View8D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 8, 1>();
-}
-
-// Tests for 2D FFTs
-TYPED_TEST(TestDynPlans2D, View2D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 2, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View2D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 2, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View3D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 3, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View3D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 3, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View4D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 4, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View4D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 4, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View5D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 5, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View5D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 5, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View6D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 6, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View6D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 6, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View7D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 7, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View7D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 7, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View8D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 8, 2>();
-}
-
-TYPED_TEST(TestDynPlans2D, View8D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 8, 2>();
-}
-
-// Tests for 3D FFTs
-TYPED_TEST(TestDynPlans3D, View3D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 3, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View3D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 3, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View4D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 4, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View4D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 4, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View5D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 5, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View5D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 5, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View6D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 6, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View6D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 6, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View7D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 7, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View7D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 7, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View8D_R2C) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 8, 3>();
-}
-
-TYPED_TEST(TestDynPlans3D, View8D_C2C) {
-  using float_type  = typename TestFixture::complex_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_dynplan<float_type, layout_type, 8, 3>();
+  for_each_rank<3>([]<std::size_t Rank>() {
+    test_dynplan<value_type, layout_type, Rank, 3>();
+  });
 }
 
 // Tests for DynPlans on overlapping input/output Views
-TYPED_TEST(TestDynPlans1D, overlap) {
+TYPED_TEST(TestDynPlans, overlap) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
