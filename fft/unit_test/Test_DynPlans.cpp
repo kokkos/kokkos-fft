@@ -84,7 +84,7 @@ std::array<std::size_t, DIM> input_extents() {
 template <typename LayoutType, std::size_t FFT_DIM>
 KokkosFFT::axis_type<FFT_DIM> innermost_axes() {
   KokkosFFT::axis_type<FFT_DIM> axes;
-  if constexpr (std::is_same_v<LayoutType, typename Kokkos::LayoutLeft>) {
+  if constexpr (std::same_as<LayoutType, typename Kokkos::LayoutLeft>) {
     axes = KokkosFFT::Impl::index_sequence<int, FFT_DIM, 0>();
     std::reverse(axes.begin(), axes.end());
   } else {
@@ -111,7 +111,7 @@ void test_dynplan_constructible() {
                               OutView1DType&, KokkosFFT::Direction, int>);
 #else
   // Only device backend library is available
-  if constexpr (std::is_same_v<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
+  if constexpr (std::same_as<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
     static_assert(std::is_constructible_v<DynPlanType, const ExecutionSpace&,
                                           InView1DType&, OutView1DType&,
                                           KokkosFFT::Direction, int>);
@@ -123,8 +123,7 @@ void test_dynplan_constructible() {
 #if defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || \
     defined(KOKKOS_ENABLE_SYCL)
   // A plan can only be constructible from HostSpace
-  if constexpr (!std::is_same_v<ExecutionSpace,
-                                Kokkos::DefaultExecutionSpace>) {
+  if constexpr (!std::same_as<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
     static_assert(std::is_constructible_v<DynPlanType, const ExecutionSpace&,
                                           InView1DType&, OutView1DType&,
                                           KokkosFFT::Direction, int>);
@@ -232,7 +231,7 @@ void test_dynplan() {
   plan_f.set_work_area(buffer);
   plan_b.set_work_area(buffer);
 
-  auto atol = std::is_same_v<float_type, float> ? 1.0e-6 : 1.0e-12;
+  auto atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
   KokkosFFT::execute(plan_f, u, u_hat);
   exec.fence();
   KOKKOSFFT_EXPECT_ALLCLOSE(u_hat, u_hat_ref, 1.e-5, atol);

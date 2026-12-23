@@ -72,7 +72,7 @@ void test_allowed_exec_space() {
   static_assert(KokkosFFT::Impl::is_allowed_space_v<ExecutionSpace>);
 #else
   // Only device backend library is available
-  if constexpr (std::is_same_v<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
+  if constexpr (std::same_as<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
     static_assert(KokkosFFT::Impl::is_allowed_space_v<ExecutionSpace>);
   } else {
     static_assert(!KokkosFFT::Impl::is_allowed_space_v<ExecutionSpace>);
@@ -84,7 +84,7 @@ void test_allowed_exec_space() {
 #if defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || \
     defined(KOKKOS_ENABLE_SYCL)
   // A plan can only be constructible from HostSpace
-  if constexpr (std::is_same_v<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
+  if constexpr (std::same_as<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
     static_assert(!KokkosFFT::Impl::is_allowed_space_v<ExecutionSpace>);
   } else {
     static_assert(KokkosFFT::Impl::is_allowed_space_v<ExecutionSpace>);
@@ -115,7 +115,7 @@ void test_plan_constructible() {
                               ComplexView1DType&, KokkosFFT::Direction, int>);
 #else
   // Only device backend library is available
-  if constexpr (std::is_same_v<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
+  if constexpr (std::same_as<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
     static_assert(std::is_constructible_v<PlanType, const ExecutionSpace&,
                                           RealView1DType&, ComplexView1DType&,
                                           KokkosFFT::Direction, int>);
@@ -127,8 +127,7 @@ void test_plan_constructible() {
 #if defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || \
     defined(KOKKOS_ENABLE_SYCL)
   // A plan can only be constructible from HostSpace
-  if constexpr (!std::is_same_v<ExecutionSpace,
-                                Kokkos::DefaultExecutionSpace>) {
+  if constexpr (!std::same_as<ExecutionSpace, Kokkos::DefaultExecutionSpace>) {
     static_assert(std::is_constructible_v<PlanType, const ExecutionSpace&,
                                           RealView1DType&, ComplexView1DType&,
                                           KokkosFFT::Direction, int>);
@@ -148,8 +147,8 @@ void test_plan_constructible() {
 /// R2C backward and C2R forward plans throw. For DIM == 1, the same is
 /// checked with the constructor taking an int axis.
 ///
-/// \param extents [in]: Extents of the real View
-/// \param axes [in]: Axes in [-Rank, Rank)
+/// \param[in] extents: Extents of the real View
+/// \param[in] axes: Axes in [-Rank, Rank)
 template <typename T, typename LayoutType, std::size_t Rank, std::size_t DIM>
 void check_plans_on_axes(const std::array<std::size_t, Rank>& extents,
                          const KokkosFFT::axis_type<DIM>& axes) {
