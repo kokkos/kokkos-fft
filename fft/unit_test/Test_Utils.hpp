@@ -62,8 +62,8 @@ void display(ViewType& a) {
 /// \tparam LayoutType: Kokkos::LayoutLeft or Kokkos::LayoutRight
 /// \tparam ExecutionSpace: The execution space of the View
 ///
-/// \param label [in]: Label of the View
-/// \param extents [in]: Extents of the View; its size is the rank
+/// \param[in] label: Label of the View
+/// \param[in] extents: Extents of the View; its size is the rank
 template <typename ValueType, typename LayoutType, typename ExecutionSpace,
           std::size_t Rank>
 auto make_view(const std::string& label,
@@ -107,8 +107,8 @@ std::vector<KokkosFFT::axis_type<DIM>> ordered_axes() {
 /// \brief The same axes counted from the end, e.g. {0, 2} -> {-3, -1} for
 /// a View of rank 3
 ///
-/// \param axes [in]: Axes in [0, rank)
-/// \param rank [in]: Rank of the View
+/// \param[in] axes: Axes in [0, rank)
+/// \param[in] rank: Rank of the View
 template <std::size_t DIM>
 KokkosFFT::axis_type<DIM> negative(const KokkosFFT::axis_type<DIM>& axes,
                                    std::size_t rank) {
@@ -140,9 +140,9 @@ std::vector<std::array<int, DIM>> crop_pad_offsets() {
 
 /// \brief Extents after crop (offset < 0) or pad (offset > 0) along axes
 ///
-/// \param extents [in]: Extents of the View
-/// \param axes [in]: Axes in [-Rank, Rank)
-/// \param offsets [in]: Change of the extent along each axis
+/// \param[in] extents: Extents of the View
+/// \param[in] axes: Axes in [-Rank, Rank)
+/// \param[in] offsets: Change of the extent along each axis
 template <std::size_t Rank, std::size_t DIM>
 std::array<std::size_t, Rank> modified_extents(
     std::array<std::size_t, Rank> extents,
@@ -165,8 +165,8 @@ std::array<std::size_t, Rank> modified_extents(
 /// \brief Extents of the complex side of an R2C/C2R transform: n / 2 + 1
 /// along the last transformed axis
 ///
-/// \param extents [in]: Extents of the real View
-/// \param axes [in]: Axes in [-Rank, Rank)
+/// \param[in] extents: Extents of the real View
+/// \param[in] axes: Axes in [-Rank, Rank)
 template <std::size_t Rank, std::size_t DIM>
 std::array<std::size_t, Rank> r2c_extents(
     std::array<std::size_t, Rank> extents,
@@ -254,10 +254,10 @@ class InputGuard {
 /// \brief The factor that turns the result of a transform with
 /// normalization norm into the unnormalized result
 ///
-/// \param norm [in]: Normalization given to the transform
-/// \param n [in]: Number of points of the transform (the product of the
+/// \param[in] norm: Normalization given to the transform
+/// \param[in] n: Number of points of the transform (the product of the
 /// logical extents along the transformed axes)
-/// \param direction [in]: Direction of the transform
+/// \param[in] direction: Direction of the transform
 template <typename T>
 T scale_for(KokkosFFT::Normalization norm, std::size_t n,
             KokkosFFT::Direction direction) {
@@ -277,8 +277,8 @@ T scale_for(KokkosFFT::Normalization norm, std::size_t n,
 ///
 /// \tparam ViewType: Input and output view type
 ///
-/// \param in [in]: Input rank 1 view
-/// \param out [out]: Output rank 1 view
+/// \param[in] in: Input rank 1 view
+/// \param[out] out: Output rank 1 view
 template <typename ExecutionSpace, typename ViewType>
 void fft1(const ExecutionSpace& exec, const ViewType& in, const ViewType& out) {
   using value_type      = typename ViewType::non_const_value_type;
@@ -325,8 +325,8 @@ void fft1(const ExecutionSpace& exec, const ViewType& in, const ViewType& out) {
 ///
 /// \tparam ViewType: Input and output view type
 ///
-/// \param in [in]: Input rank 1 view
-/// \param out [out]: Output rank 1 view
+/// \param[in] in: Input rank 1 view
+/// \param[out] out: Output rank 1 view
 template <typename ExecutionSpace, typename ViewType>
 void ifft1(const ExecutionSpace& exec, const ViewType& in,
            const ViewType& out) {
@@ -396,10 +396,10 @@ void with_static_axis(std::size_t axis, F&& f, std::index_sequence<Axes...>) {
 /// \tparam ViewType: Complex View of rank 1 to 8; in and out have the same
 /// type and extents
 ///
-/// \param in [in]: Input View
-/// \param out [out]: Output View
-/// \param axis [in]: Axis in [-rank, rank)
-/// \param direction [in]: forward (fft1) or backward (ifft1)
+/// \param[in] in: Input View
+/// \param[out] out: Output View
+/// \param[in] axis: Axis in [-rank, rank)
+/// \param[in] direction: forward (fft1) or backward (ifft1)
 template <typename ExecutionSpace, typename ViewType>
 void reference_fft_along(const ExecutionSpace& exec, const ViewType& in,
                          const ViewType& out, int axis,

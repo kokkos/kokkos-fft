@@ -4,10 +4,10 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <set>
 #include <stdexcept>
-#include <type_traits>
 #include <vector>
 #include <gtest/gtest.h>
 #include <gtest/gtest-spi.h>
@@ -324,11 +324,10 @@ TYPED_TEST(TestUtilsViews, InputGuard) {
 }
 
 TYPED_TEST(TestUtilsViews, ReferenceFFTAlong) {
-  using float_type      = typename TestFixture::float_type;
-  using layout_type     = typename TestFixture::layout_type;
-  const float_type atol = std::is_same_v<float_type, float>
-                              ? float_type(1.e-4)
-                              : float_type(1.e-10);
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+  const float_type atol =
+      std::same_as<float_type, float> ? float_type(1.e-4) : float_type(1.e-10);
 
   test_reference_fft_along<float_type, layout_type, 1>({12}, atol);
   test_reference_fft_along<float_type, layout_type, 2>({10, 12}, atol);
