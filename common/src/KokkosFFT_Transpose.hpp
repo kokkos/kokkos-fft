@@ -157,6 +157,102 @@ struct Transpose {
   }
 };
 
+/// \brief Functor of a transpose combined with crop or pad, iterating over the
+/// output view. With the same map as Transpose, out(j...) = in(i...) where
+/// j[k] = i[map[k]], i.e. i[m] = j[map_inv[m]]. The elements of out whose
+/// source index is out of the bounds of in are set to zero, so that every
+/// element of out is written: in is cropped where it is larger than the
+/// transposed out, and padded with zeros where it is smaller.
+///
+/// Only the index type is given explicitly; the other types are deduced by
+/// the constructor, e.g. TransposeCropOrPad<int>(in, out, map_inv, exec_space).
+///
+/// \tparam IndexType The index type used for the loops
+template <typename IndexType>
+struct TransposeCropOrPad {
+  /// \brief Helper functor to perform the operation
+  /// \tparam InViewType The input view type
+  /// \tparam OutViewType The output view type
+  /// \tparam MapType The type of the inverse map, Kokkos::Array
+  template <typename InViewType, typename OutViewType, typename MapType>
+  struct TransposeCropOrPadInternal {
+    using out_value_type = typename OutViewType::non_const_value_type;
+    static constexpr std::size_t rank = OutViewType::rank();
+
+    InViewType m_in;
+    OutViewType m_out;
+    MapType m_map_inv;
+
+    TransposeCropOrPadInternal(const InViewType& in, const OutViewType& out,
+                               const MapType& map_inv)
+        : m_in(in), m_out(out), m_map_inv(map_inv) {}
+
+    template <typename... IndicesType>
+    KOKKOS_INLINE_FUNCTION void operator()(const IndicesType... indices) const {
+      if constexpr (rank <= 6) {
+        IndexType dst_indices[rank] = {static_cast<IndexType>(indices)...};
+        apply(dst_indices, std::make_index_sequence<rank>{});
+      } else if constexpr (rank == 7) {
+        for (IndexType i6 = 0; i6 < IndexType(m_out.extent(6)); i6++) {
+          IndexType dst_indices[rank] = {static_cast<IndexType>(indices)...,
+                                         i6};
+          apply(dst_indices, std::make_index_sequence<rank>{});
+        }
+      } else if constexpr (rank == 8) {
+        for (IndexType i6 = 0; i6 < IndexType(m_out.extent(6)); i6++) {
+          for (IndexType i7 = 0; i7 < IndexType(m_out.extent(7)); i7++) {
+            IndexType dst_indices[rank] = {static_cast<IndexType>(indices)...,
+                                           i6, i7};
+            apply(dst_indices, std::make_index_sequence<rank>{});
+          }
+        }
+      }
+    }
+
+    template <std::size_t... Is>
+    KOKKOS_INLINE_FUNCTION void apply(IndexType dst_idx[],
+                                      std::index_sequence<Is...>) const {
+      for (std::size_t m = 0; m < rank; ++m) {
+        if (dst_idx[m_map_inv[m]] >= IndexType(m_in.extent(m))) {
+          // Out of the bounds of in: pad with zero
+          m_out(dst_idx[Is]...) = out_value_type(0);
+          return;
+        }
+      }
+      m_out(dst_idx[Is]...) =
+          static_cast<out_value_type>(m_in(dst_idx[m_map_inv[Is]]...));
+    }
+  };
+
+  /// \brief Constructor, which launches the operation over out.
+  ///
+  /// \tparam InViewType The input view type
+  /// \tparam OutViewType The output view type
+  /// \tparam MapIndexType The integer type of the inverse map
+  /// \tparam ExecutionSpace The type of Kokkos execution space (default: the
+  /// execution space of OutViewType)
+  ///
+  /// \param[in] in The input Kokkos view
+  /// \param[out] out The output Kokkos view, every element of which is
+  /// written
+  /// \param[in] map_inv The inverse of the map of the transpose
+  /// \param[in] exec_space The Kokkos execution space to be used (defaults
+  /// to ExecutionSpace()).
+  template <typename InViewType, typename OutViewType, typename MapIndexType,
+            typename ExecutionSpace = typename OutViewType::execution_space>
+  TransposeCropOrPad(
+      const InViewType& in, const OutViewType& out,
+      const Kokkos::Array<MapIndexType, OutViewType::rank()>& map_inv,
+      const ExecutionSpace& exec_space = ExecutionSpace()) {
+    using MapType = Kokkos::Array<MapIndexType, OutViewType::rank()>;
+    Kokkos::parallel_for(
+        "KokkosFFT::transpose_crop_or_pad",
+        KokkosFFT::Impl::get_mdpolicy<IndexType>(exec_space, out),
+        TransposeCropOrPadInternal<InViewType, OutViewType, MapType>(in, out,
+                                                                     map_inv));
+  }
+};
+
 /// \brief Make the axis direction to the inner most direction
 /// axis should be the range in [-(rank-1), rank-1], where
 /// negative number is interpreted as rank + axis.
@@ -247,6 +343,77 @@ void transpose(const ExecutionSpace& exec_space, const InViewType& in,
                                              exec_space);
   } else {
     Transpose<int, BoundsCheck, ToScale>(in, out, map_array, coef, exec_space);
+  }
+}
+
+/// \brief Transpose combined with crop or pad: out(j...) = in(i...) with
+/// j[k] = i[map[k]] (the same correspondence as transpose), for every element
+/// of out. Where the source index is out of the bounds of in, the element of
+/// out is set to zero. Along each axis, in is thus cropped where it is
+/// larger than the transposed out, and padded with zeros where it is smaller,
+/// in any combination of axes. Every element of out is written, in a single
+/// pass over out.
+///
+/// E.g. with in (4, 6), map {1, 0} and out (7, 3): out(j0, j1) = in(j1, j0)
+/// for j0 < 6 and out(6, j1) = 0 (the second axis of in is padded from 6 to
+/// 7), while in(3, :) is not read (the first axis is cropped from 4 to 3).
+///
+/// \tparam ExecutionSpace Kokkos execution space type
+/// \tparam InViewType The input view type
+/// \tparam OutViewType The output view type
+/// \tparam IndexType The index type used for the map
+///
+/// \param[in] exec_space execution space instance
+/// \param[in] in The input view
+/// \param[out] out The output view
+/// \param[in] map The axis map for transpose
+template <typename ExecutionSpace, typename InViewType, typename OutViewType,
+          typename IndexType>
+void transpose_crop_or_pad(const ExecutionSpace& exec_space,
+                           const InViewType& in, const OutViewType& out,
+                           std::array<IndexType, InViewType::rank()> map) {
+  static_assert(
+      is_operatable_view_v<ExecutionSpace, InViewType>,
+      "transpose_crop_or_pad: In View value type must be float, double, "
+      "Kokkos::Complex<float>, or Kokkos::Complex<double>. "
+      "Layout must be either LayoutLeft or LayoutRight. "
+      "The data in InViewType must be accessible from ExecutionSpace.");
+
+  static_assert(
+      is_operatable_view_v<ExecutionSpace, OutViewType>,
+      "transpose_crop_or_pad: Out View value type must be float, double, "
+      "Kokkos::Complex<float>, or Kokkos::Complex<double>. "
+      "Layout must be either LayoutLeft or LayoutRight. "
+      "The data in OutViewType must be accessible from ExecutionSpace.");
+
+  static_assert(
+      have_same_rank_v<InViewType, OutViewType>,
+      "transpose_crop_or_pad: In and Out View must have the same rank.");
+
+  static_assert(
+      have_same_base_floating_point_type_v<InViewType, OutViewType>,
+      "transpose_crop_or_pad: In and Out View must have the same base "
+      "floating point type.");
+
+  static_assert(std::is_integral_v<IndexType>,
+                "transpose_crop_or_pad: IndexType must be an integral type.");
+
+  // Reading in and writing out in one parallel_for races if they overlap
+  KOKKOSFFT_THROW_IF(
+      are_overlapping(in, out),
+      "transpose_crop_or_pad: the input and output Views must not overlap");
+
+  constexpr std::size_t rank = InViewType::rank();
+  Kokkos::Array<IndexType, rank> map_inv{};
+  for (std::size_t k = 0; k < rank; ++k) {
+    map_inv[static_cast<std::size_t>(map[k])] = static_cast<IndexType>(k);
+  }
+
+  if ((in.span() >= std::size_t(std::numeric_limits<int>::max())) ||
+      (out.span() >= std::size_t(std::numeric_limits<int>::max()))) {
+    TransposeCropOrPad<int64_t>(in, out, map_inv, exec_space);
+  } else {
+    TransposeCropOrPad<int>(in, out, map_inv, exec_space);
   }
 }
 
