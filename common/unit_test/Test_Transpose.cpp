@@ -453,10 +453,11 @@ void check_transpose_crop_or_pad(const InViewType& x,
 
   // out(j) = in(i) with j[k] = i[map[k]]: the extent k of out corresponds
   // to the extent map[k] of in
+  const auto in_extents = KokkosFFT::Impl::extract_extents(x);
   std::array<std::size_t, DIM> out_extents{}, cropped_extents{};
   for (std::size_t k = 0; k < DIM; ++k) {
     out_extents.at(k) = static_cast<std::size_t>(
-        static_cast<int>(x.extent(map.at(k))) + deltas.at(k));
+        static_cast<int>(in_extents.at(map.at(k))) + deltas.at(k));
     cropped_extents.at(map.at(k)) = out_extents.at(k);
   }
 
