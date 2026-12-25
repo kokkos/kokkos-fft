@@ -2,6 +2,16 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
+#ifndef TEST_TRANSFORM_HPP
+#define TEST_TRANSFORM_HPP
+
+// Fixtures and helpers of the tests of the transforms. The tests of each of
+// FFT1D, FFT2D and FFTND are split into two sources, Test_Transform<suite>.cpp
+// for the Views up to rank 3 and Test_Transform<suite>_batched.cpp for the
+// batched transforms on Views of rank 4 to 8, since a single source exceeds
+// the memory of the CI runners when compiled with nvcc. The helpers have
+// internal linkage, as in Test_Utils.hpp.
+
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
@@ -22,28 +32,9 @@
 #include "KokkosFFT_Testing_TypeCartesianProduct.hpp"
 #include "Test_Utils.hpp"
 
-namespace {
-#if defined(KOKKOSFFT_HAS_DEVICE_TPL)
-using execution_space = Kokkos::DefaultExecutionSpace;
-#else
-using execution_space = Kokkos::DefaultHostExecutionSpace;
-#endif
-
-template <std::size_t DIM>
-using shape_type = KokkosFFT::shape_type<DIM>;
-
-template <std::size_t DIM>
-using axis_type = KokkosFFT::axis_type<DIM>;
-
-// Constness of the input Views of the transforms
-using input_constness = std::integer_sequence<bool, false>;
-
-// Layouts first: the first type varies fastest, so the types keep the order
-// (float, LayoutLeft), (float, LayoutRight), (double, LayoutLeft), ...
-using test_types = KokkosFFT::Testing::make_cartesian_types<
-    std::tuple<Kokkos::LayoutLeft, Kokkos::LayoutRight>,
-    std::tuple<float, double>, input_constness>;
-
+// The fixtures are shared by the sources of a test suite: gtest requires the
+// tests of a suite to use the same fixture class, hence they are not in the
+// anonymous namespace below
 template <typename T>
 struct TransformTest : public ::testing::Test {
   using layout_type                    = std::tuple_element_t<0, T>;
@@ -60,6 +51,39 @@ struct FFT2D : public TransformTest<T> {};
 
 template <typename T>
 struct FFTND : public TransformTest<T> {};
+
+namespace {
+#if defined(KOKKOSFFT_HAS_DEVICE_TPL)
+using execution_space = Kokkos::DefaultExecutionSpace;
+#else
+using execution_space = Kokkos::DefaultHostExecutionSpace;
+#endif
+
+template <std::size_t DIM>
+using shape_type = KokkosFFT::shape_type<DIM>;
+
+template <std::size_t DIM>
+using axis_type = KokkosFFT::axis_type<DIM>;
+
+// Constness of the input Views of the transforms
+using input_constness = std::integer_sequence<bool, false, true>;
+
+// Highest rank of the Views on which a const input is tested. The handling of
+// a const input by Plan does not depend on the rank, while every rank doubles
+// the kernels to compile: the batched tests on Views of rank 4 to 8 are
+// skipped for a const input, to bound the memory of compiling them (nvcc)
+constexpr std::size_t max_const_input_rank = 3;
+
+/// \brief Whether the test of a View of rank Rank is skipped for the
+/// constness IsConst of its input
+template <bool IsConst, std::size_t Rank>
+constexpr bool skip_const_input = IsConst && Rank > max_const_input_rank;
+
+// Layouts first: the first type varies fastest, so the types keep the order
+// (float, LayoutLeft), (float, LayoutRight), (double, LayoutLeft), ...
+using test_types = KokkosFFT::Testing::make_cartesian_types<
+    std::tuple<Kokkos::LayoutLeft, Kokkos::LayoutRight>,
+    std::tuple<float, double>, input_constness>;
 
 // Generic checks
 
@@ -419,6 +443,10 @@ void check_normalizations(const InViewType& in, const RefViewType& ref,
 /// \brief C2C forward then backward, and R2C then C2R round trips along axes
 /// on a random input, compared with the input cropped or padded by offsets
 ///
+/// For const input, the outputs are first filled with garbage: a const input
+/// of C2C and R2C may be copied into the output, whose initial values must
+/// not matter.
+///
 /// \param[in] offsets: Change of the extents along axes, given to the
 /// transforms as the shape; without offsets, no shape is given
 template <bool IsConst, typename Api, typename T, typename LayoutType,
@@ -457,8 +485,18 @@ void check_round_trip(const std::array<std::size_t, Rank>& extents,
   KokkosFFT::Impl::crop_or_pad(exec, x, ref_x);
   Kokkos::deep_copy(exec, ref_xr, xr);
 
-  auto x_hat     = make_complex("x_hat", new_extents);
-  auto inv_x_hat = make_complex("inv_x_hat", new_extents);
+  auto x_hat      = make_complex("x_hat", new_extents);
+  auto inv_x_hat  = make_complex("inv_x_hat", new_extents);
+  auto xr_hat     = make_complex("xr_hat", r2c_extents(new_extents, axes));
+  auto inv_xr_hat = make_real("inv_xr_hat");
+  if constexpr (IsConst) {
+    const complex_type garbage(-7.0, 3.0);
+    Kokkos::deep_copy(exec, x_hat, garbage);
+    Kokkos::deep_copy(exec, inv_x_hat, garbage);
+    Kokkos::deep_copy(exec, xr_hat, garbage);
+    Kokkos::deep_copy(exec, inv_xr_hat, garbage.real());
+  }
+
   with_input<IsConst>(x, [&](const auto& in) {
     Api::template transform<TransformKind::c2c_forward>(exec, in, x_hat, norm,
                                                         axes, s);
@@ -469,8 +507,6 @@ void check_round_trip(const std::array<std::size_t, Rank>& extents,
   });
   KOKKOSFFT_EXPECT_ALLCLOSE(inv_x_hat, ref_x, 1.e-5, atol);
 
-  auto xr_hat     = make_complex("xr_hat", r2c_extents(new_extents, axes));
-  auto inv_xr_hat = make_real("inv_xr_hat");
   with_input<IsConst>(xr, [&](const auto& in) {
     Api::template transform<TransformKind::r2c>(exec, in, xr_hat, norm, axes,
                                                 s);
@@ -1087,8 +1123,13 @@ void test_fft1_1dihfft_1dview() {
 /// the reference DFT
 template <bool IsConst, typename T, typename LayoutType, std::size_t Rank>
 void test_fft1_reference(const std::array<std::size_t, Rank>& extents, T atol) {
-  for (const auto& axes : ordered_axes<1, Rank>()) {
-    check_fft1_reference<IsConst, T, LayoutType>(extents, axes.at(0), atol);
+  if constexpr (skip_const_input<IsConst, Rank>) {
+    GTEST_SKIP() << "const input is tested on Views of rank up to "
+                 << max_const_input_rank;
+  } else {
+    for (const auto& axes : ordered_axes<1, Rank>()) {
+      check_fft1_reference<IsConst, T, LayoutType>(extents, axes.at(0), atol);
+    }
   }
 }
 
@@ -1097,11 +1138,16 @@ void test_fft1_reference(const std::array<std::size_t, Rank>& extents, T atol) {
 template <bool IsConst, typename Api, typename T, typename LayoutType,
           std::size_t Rank>
 void test_round_trip(const std::array<std::size_t, Rank>& extents, T atol) {
-  constexpr std::size_t DIM = Api::dim;
-  for (const auto& axes : ordered_axes<DIM, Rank>()) {
-    for (const auto& offsets : crop_pad_offsets<DIM>()) {
-      check_round_trip<IsConst, Api, T, LayoutType, Rank, DIM>(extents, axes,
-                                                               offsets, atol);
+  if constexpr (skip_const_input<IsConst, Rank>) {
+    GTEST_SKIP() << "const input is tested on Views of rank up to "
+                 << max_const_input_rank;
+  } else {
+    constexpr std::size_t DIM = Api::dim;
+    for (const auto& axes : ordered_axes<DIM, Rank>()) {
+      for (const auto& offsets : crop_pad_offsets<DIM>()) {
+        check_round_trip<IsConst, Api, T, LayoutType, Rank, DIM>(extents, axes,
+                                                                 offsets, atol);
+      }
     }
   }
 }
@@ -1112,9 +1158,14 @@ template <bool IsConst, typename T, typename LayoutType, std::size_t Rank>
 void test_fftn_round_trip(const std::array<std::size_t, Rank>& extents,
                           const std::vector<axis_type<3>>& list_of_axes,
                           T atol) {
-  for (const auto& axes : list_of_axes) {
-    check_round_trip<IsConst, FFTNApi<3>, T, LayoutType, Rank, 3>(
-        extents, axes, std::nullopt, atol);
+  if constexpr (skip_const_input<IsConst, Rank>) {
+    GTEST_SKIP() << "const input is tested on Views of rank up to "
+                 << max_const_input_rank;
+  } else {
+    for (const auto& axes : list_of_axes) {
+      check_round_trip<IsConst, FFTNApi<3>, T, LayoutType, Rank, 3>(
+          extents, axes, std::nullopt, atol);
+    }
   }
 }
 
@@ -1260,407 +1311,4 @@ void test_fft1_hfft_overlap(T atol = 1.0e-12) {
 
 }  // namespace
 
-TYPED_TEST_SUITE(FFT1D, test_types);
-TYPED_TEST_SUITE(FFT2D, test_types);
-TYPED_TEST_SUITE(FFTND, test_types);
-
-// Tests for 1D FFT
-TYPED_TEST(FFT1D, Identity_1DView) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_fft1_identity<float_type, layout_type>(atol);
-}
-
-TYPED_TEST(FFT1D, Identity_1DView_inplace) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_fft1_identity_inplace<float_type, layout_type>(atol);
-}
-
-TYPED_TEST(FFT1D, Identity_1DView_reuse_plans) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_fft1_identity_reuse_plan<float_type, layout_type>(atol);
-}
-
-TYPED_TEST(FFT1D, FFT_1DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  test_fft1_1dfft_1dview<is_const, float_type, layout_type>();
-}
-
-TYPED_TEST(FFT1D, IFFT_1DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  test_fft1_1difft_1dview<is_const, float_type, layout_type>();
-}
-
-TYPED_TEST(FFT1D, HFFT_1DView) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_fft1_1dhfft_1dview<float_type, layout_type>();
-}
-
-TYPED_TEST(FFT1D, IHFFT_1DView) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  test_fft1_1dihfft_1dview<float_type, layout_type>();
-}
-
-TYPED_TEST(FFT1D, FFT_1DView_shape) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  check_shapes<is_const, FFT1Api, float_type, layout_type, 1>({32}, {-1}, atol);
-}
-
-TYPED_TEST(FFT1D, FFT_batched_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_fft1_reference<is_const, float_type, layout_type, 2>({10, 12}, atol);
-}
-
-TYPED_TEST(FFT1D, FFT_batched_3DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_fft1_reference<is_const, float_type, layout_type, 3>({10, 12, 8}, atol);
-}
-
-TYPED_TEST(FFT1D, FFT_batched_4DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_fft1_reference<is_const, float_type, layout_type, 4>({10, 12, 8, 5},
-                                                            atol);
-}
-
-TYPED_TEST(FFT1D, FFT_batched_5DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT1Api, float_type, layout_type, 5>(
-      {10, 6, 8, 5, 4}, atol);
-}
-
-TYPED_TEST(FFT1D, FFT_batched_6DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT1Api, float_type, layout_type, 6>(
-      {10, 6, 8, 5, 4, 3}, atol);
-}
-
-TYPED_TEST(FFT1D, FFT_batched_7DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT1Api, float_type, layout_type, 7>(
-      {2, 6, 8, 5, 4, 3, 4}, atol);
-}
-
-TYPED_TEST(FFT1D, FFT_batched_8DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT1Api, float_type, layout_type, 8>(
-      {4, 6, 8, 5, 4, 3, 4, 3}, atol);
-}
-
-// Tests for FFT2
-TYPED_TEST(FFT2D, FFT2_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  for (axis_type<2> axes : {axis_type<2>{-2, -1}, axis_type<2>{-1, -2}}) {
-    check_reference<is_const, FFT2Api, TransformKind::c2c_forward, float_type,
-                    layout_type, 2>({4, 6}, axes, 1.e-6);
-  }
-}
-
-TYPED_TEST(FFT2D, IFFT2_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  for (axis_type<2> axes : {axis_type<2>{-2, -1}, axis_type<2>{-1, -2}}) {
-    check_reference<is_const, FFT2Api, TransformKind::c2c_backward, float_type,
-                    layout_type, 2>({4, 6}, axes, 1.e-6);
-  }
-}
-
-TYPED_TEST(FFT2D, RFFT2_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFT2Api, TransformKind::r2c, float_type,
-                  layout_type, 2>({4, 6}, {-2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFT2D, IRFFT2_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFT2Api, TransformKind::c2r, float_type,
-                  layout_type, 2>({4, 6}, {-2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFT2D, 2DFFT_2DView_shape) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_shapes<is_const, FFT2Api, float_type, layout_type, 2>(
-      {4, 6}, {-2, -1}, float_type(1.0e-12));
-}
-
-TYPED_TEST(FFT2D, 2DFFT_2DView_inplace) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-12;
-  test_fft2_2dfft_2dview_inplace<float_type, layout_type>(atol);
-}
-
-TYPED_TEST(FFT2D, FFT_batched_3DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT2Api, float_type, layout_type, 3>({10, 6, 8},
-                                                                 atol);
-}
-
-TYPED_TEST(FFT2D, FFT_batched_4DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT2Api, float_type, layout_type, 4>({10, 6, 8, 5},
-                                                                 atol);
-}
-
-TYPED_TEST(FFT2D, FFT_batched_5DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT2Api, float_type, layout_type, 5>(
-      {10, 6, 8, 5, 4}, atol);
-}
-
-TYPED_TEST(FFT2D, FFT_batched_6DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT2Api, float_type, layout_type, 6>(
-      {10, 6, 8, 5, 4, 3}, atol);
-}
-
-TYPED_TEST(FFT2D, FFT_batched_7DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT2Api, float_type, layout_type, 7>(
-      {2, 6, 8, 5, 4, 3, 4}, atol);
-}
-
-TYPED_TEST(FFT2D, FFT_batched_8DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_round_trip<is_const, FFT2Api, float_type, layout_type, 8>(
-      {2, 6, 8, 5, 4, 3, 4, 3}, atol);
-}
-
-// Tests for FFTN
-TYPED_TEST(FFTND, 2DFFT_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFTNApi<2>, TransformKind::c2c_forward, float_type,
-                  layout_type, 2>({4, 6}, {-2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFTND, 2DIFFT_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFTNApi<2>, TransformKind::c2c_backward, float_type,
-                  layout_type, 2>({4, 6}, {-2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFTND, 2DRFFT_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFTNApi<2>, TransformKind::r2c, float_type,
-                  layout_type, 2>({4, 6}, {-2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFTND, 2DIRFFT_2DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFTNApi<2>, TransformKind::c2r, float_type,
-                  layout_type, 2>({4, 6}, {-2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFTND, 2DFFT_2DView_shape) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_shapes<is_const, FFTNApi<2>, float_type, layout_type, 2>(
-      {4, 6}, {-2, -1}, float_type(1.0e-12));
-}
-
-TYPED_TEST(FFTND, 3DFFT_3DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 5.0e-5 : 1.0e-10;
-  check_reference<is_const, FFTNApi<3>, TransformKind::c2c_forward, float_type,
-                  layout_type, 3>({4, 6, 8}, {-3, -2, -1}, atol);
-}
-
-TYPED_TEST(FFTND, 3DIFFT_3DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFTNApi<3>, TransformKind::c2c_backward, float_type,
-                  layout_type, 3>({4, 6, 8}, {-3, -2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFTND, 3DRFFT_3DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFTNApi<3>, TransformKind::r2c, float_type,
-                  layout_type, 3>({4, 6, 8}, {-3, -2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFTND, 3DIRFFT_3DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_reference<is_const, FFTNApi<3>, TransformKind::c2r, float_type,
-                  layout_type, 3>({4, 6, 8}, {-3, -2, -1}, 1.e-6);
-}
-
-TYPED_TEST(FFTND, 3DFFT_3DView_shape) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  check_shapes<is_const, FFTNApi<3>, float_type, layout_type, 3>(
-      {4, 6, 8}, {-3, -2, -1}, float_type(1.0e-12));
-}
-
-TYPED_TEST(FFTND, 3DFFT_batched_4DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-10;
-  test_fftn_round_trip<is_const, float_type, layout_type, 4>(
-      {10, 6, 8, 5}, ordered_axes<3, 4>(), atol);
-}
-
-TYPED_TEST(FFTND, 3DFFT_batched_5DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  // Too many combinations, choose axes randomly
-  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-10;
-  test_fftn_round_trip<is_const, float_type, layout_type, 5>(
-      {10, 6, 8, 5, 4}, random_axes<3, 5>(), atol);
-}
-
-TYPED_TEST(FFTND, 3DFFT_batched_6DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-10;
-  test_fftn_round_trip<is_const, float_type, layout_type, 6>(
-      {2, 3, 4, 5, 6, 7}, random_axes<3, 6>(), atol);
-}
-
-TYPED_TEST(FFTND, 3DFFT_batched_7DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-10;
-  test_fftn_round_trip<is_const, float_type, layout_type, 7>(
-      {2, 3, 4, 5, 6, 7, 8}, random_axes<3, 7>(), atol);
-}
-
-TYPED_TEST(FFTND, 3DFFT_batched_8DView) {
-  using float_type        = typename TestFixture::float_type;
-  using layout_type       = typename TestFixture::layout_type;
-  constexpr bool is_const = TestFixture::is_const_input;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-5 : 1.0e-10;
-  test_fftn_round_trip<is_const, float_type, layout_type, 8>(
-      {2, 3, 4, 5, 6, 7, 8, 9}, random_axes<3, 8>(), atol);
-}
-
-TYPED_TEST(FFT1D, 1DFFT_1DView_hfft_overlap) {
-  using float_type  = typename TestFixture::float_type;
-  using layout_type = typename TestFixture::layout_type;
-
-  float_type atol = std::same_as<float_type, float> ? 1.0e-6 : 1.0e-12;
-  test_fft1_hfft_overlap<float_type, layout_type>(atol);
-}
+#endif
