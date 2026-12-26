@@ -5,7 +5,12 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
 #include <gtest/gtest.h>
 #include <Kokkos_Random.hpp>
 #include "KokkosFFT_Plans.hpp"
@@ -301,6 +306,231 @@ void test_plan_1dfft_1dview_overlap() {
   EXPECT_THROW(KokkosFFT::execute(plan_null, a, b), std::runtime_error);
 }
 
+// Tests for Plans of const input Views
+
+/// \brief In-place C2C, R2C and C2R Plans along axes: accepted with a
+/// non-const input, rejected with a const one, which would be overwritten
+///
+/// \param[in] extents: Extents of the C2C input and of the real side
+/// \param[in] axes: Axes in [-Rank, Rank)
+template <typename T, typename LayoutType, std::size_t Rank, std::size_t DIM>
+void check_const_input_inplace(const std::array<std::size_t, Rank>& extents,
+                               const KokkosFFT::axis_type<DIM>& axes) {
+  SCOPED_TRACE(::testing::Message()
+               << "axes = " << ::testing::PrintToString(axes));
+  using complex_type = Kokkos::complex<T>;
+  using KokkosFFT::Direction;
+  execution_space exec;
+
+  auto c = make_view<complex_type, LayoutType, execution_space>("c", extents);
+  auto c_hat = make_view<complex_type, LayoutType, execution_space>(
+      "c_hat", r2c_extents(extents, axes));
+  // The real side of the in-place R2C and C2R, on the data of c_hat
+  using RealViewType = Kokkos::View<KokkosFFT::Impl::add_pointer_n_t<T, Rank>,
+                                    LayoutType, execution_space>;
+  RealViewType r(reinterpret_cast<T*>(c_hat.data()),
+                 KokkosFFT::Impl::create_layout<LayoutType>(extents));
+  auto c_const     = as_input<true>(c);
+  auto c_hat_const = as_input<true>(c_hat);
+  auto r_const     = as_input<true>(r);
+
+  EXPECT_NO_THROW(
+      { KokkosFFT::Plan plan(exec, c, c, Direction::forward, axes); });
+  EXPECT_NO_THROW(
+      { KokkosFFT::Plan plan(exec, r, c_hat, Direction::forward, axes); });
+  EXPECT_NO_THROW(
+      { KokkosFFT::Plan plan(exec, c_hat, r, Direction::backward, axes); });
+
+  EXPECT_THROW(
+      { KokkosFFT::Plan plan(exec, c_const, c, Direction::forward, axes); },
+      std::runtime_error);
+  EXPECT_THROW(
+      { KokkosFFT::Plan plan(exec, r_const, c_hat, Direction::forward, axes); },
+      std::runtime_error);
+  EXPECT_THROW(
+      {
+        KokkosFFT::Plan plan(exec, c_hat_const, r, Direction::backward, axes);
+      },
+      std::runtime_error);
+}
+
+/// \brief A C2C Plan of a const input along axes executed several times with
+/// other Views of the same shape: the same results as a Plan of a non-const
+/// input, and the inputs are unchanged
+template <typename T, typename LayoutType, std::size_t Rank, std::size_t DIM>
+void check_const_input_plan_reuse(const std::array<std::size_t, Rank>& extents,
+                                  const KokkosFFT::axis_type<DIM>& axes) {
+  SCOPED_TRACE(::testing::Message()
+               << "axes = " << ::testing::PrintToString(axes));
+  using complex_type = Kokkos::complex<T>;
+  auto make_complex  = [&](const std::string& label) {
+    return make_view<complex_type, LayoutType, execution_space>(label, extents);
+  };
+  execution_space exec;
+
+  Kokkos::Random_XorShift64_Pool<execution_space> random_pool(/*seed=*/12345);
+  const complex_type z(1.0, 1.0);
+  auto x0 = make_complex("x0"), x1 = make_complex("x1");
+  Kokkos::fill_random(exec, x0, random_pool, z);
+  Kokkos::fill_random(exec, x1, random_pool, z);
+  exec.fence();
+  auto x0_const = as_input<true>(x0), x1_const = as_input<true>(x1);
+  InputGuard guard0(x0_const), guard1(x1_const);
+
+  auto y0 = make_complex("y0"), y1 = make_complex("y1");
+  KokkosFFT::Plan plan(exec, x0_const, y0, KokkosFFT::Direction::forward, axes);
+  auto x_tmp = make_complex("x_tmp"), y_ref = make_complex("y_ref");
+  KokkosFFT::Plan plan_ref(exec, x_tmp, y_ref, KokkosFFT::Direction::forward,
+                           axes);
+
+  const double atol = std::same_as<T, float> ? 1.0e-5 : 1.0e-12;
+  for (auto norm :
+       {KokkosFFT::Normalization::backward, KokkosFFT::Normalization::ortho}) {
+    KokkosFFT::execute(plan, x0_const, y0, norm);
+    KokkosFFT::execute(plan, x1_const, y1, norm);
+    exec.fence();
+    guard0.check_unchanged();
+    guard1.check_unchanged();
+
+    Kokkos::deep_copy(exec, x_tmp, guard0.original());
+    KokkosFFT::execute(plan_ref, x_tmp, y_ref, norm);
+    KOKKOSFFT_EXPECT_ALLCLOSE(y0, y_ref, 1.e-5, atol);
+    Kokkos::deep_copy(exec, x_tmp, guard1.original());
+    KokkosFFT::execute(plan_ref, x_tmp, y_ref, norm);
+    KOKKOSFFT_EXPECT_ALLCLOSE(y1, y_ref, 1.e-5, atol);
+  }
+}
+
+/// \brief The checks of Plans of const input for all the axes of a
+/// DIM-dimensional FFT on a View of rank Rank, counted from the start and from
+/// the end
+template <typename T, typename LayoutType, std::size_t DIM, std::size_t Rank>
+void test_const_input_on_all_axes(
+    const std::array<std::size_t, Rank>& extents) {
+  for (const auto& axes : ordered_axes<DIM, Rank>()) {
+    for (const auto& ax : {axes, negative(axes, Rank)}) {
+      check_const_input_inplace<T, LayoutType>(extents, ax);
+      check_const_input_plan_reuse<T, LayoutType>(extents, ax);
+    }
+  }
+}
+
+// Number of allocations through Kokkos, except the internal ones of Kokkos
+int allocation_count = 0;
+void count_allocation(const Kokkos::Tools::SpaceHandle, const char* label,
+                      const void*, const std::uint64_t) {
+  if (!std::string_view(label).starts_with("Kokkos::")) allocation_count++;
+}
+
+/// \brief Count the allocations made through Kokkos by one execution of plan,
+/// after a first execution, which may allocate lazily (e.g. Kokkos internal
+/// buffers)
+template <typename PlanType, typename InViewType, typename OutViewType>
+int count_allocations_in_execute(const PlanType& plan, const InViewType& in,
+                                 const OutViewType& out) {
+  execution_space exec;
+  KokkosFFT::execute(plan, in, out);
+  exec.fence();
+
+  auto callbacks   = Kokkos::Tools::Experimental::get_callbacks();
+  allocation_count = 0;
+  Kokkos::Tools::Experimental::set_allocate_data_callback(count_allocation);
+  KokkosFFT::execute(plan, in, out);
+  exec.fence();
+  Kokkos::Tools::Experimental::set_callbacks(callbacks);
+  return allocation_count;
+}
+
+/// \brief The number of buffers allocated by the execution of 1D Plans along
+/// axis, for C2C, R2C and C2R with and without crop/pad, for non-const and
+/// const input, and for in-place C2C
+///
+/// At most one buffer is allocated: one with transpose or crop/pad (merged
+/// into the transpose), none otherwise, except for a const input of C2R,
+/// which needs a buffer since the output is too small for the FFT.
+///
+/// \param[in] extents: Extents of the C2C input and of the real side
+/// \param[in] axis: Axis in [0, Rank)
+template <typename T, typename LayoutType, std::size_t Rank>
+void check_buffer_allocations(const std::array<std::size_t, Rank>& extents,
+                              int axis) {
+  SCOPED_TRACE(::testing::Message() << "axis = " << axis);
+  using complex_type = Kokkos::complex<T>;
+  using KokkosFFT::Direction;
+  const KokkosFFT::axis_type<1> axes = {axis};
+  auto make_real                     = [](const std::string& label,
+                      const std::array<std::size_t, Rank>& ext) {
+    return make_view<T, LayoutType, execution_space>(label, ext);
+  };
+  auto make_complex = [](const std::string& label,
+                         const std::array<std::size_t, Rank>& ext) {
+    return make_view<complex_type, LayoutType, execution_space>(label, ext);
+  };
+  execution_space exec;
+
+  // Only the contiguous axis needs no transpose
+  const int contiguous_axis =
+      std::same_as<LayoutType, Kokkos::LayoutRight> ? int(Rank) - 1 : 0;
+  const int transpose = axis == contiguous_axis ? 0 : 1;
+
+  // Allocations of the execution of a Plan from in to out with the length n
+  // (0: unchanged), with in and with a const View of in
+  auto check = [&](const auto& in, const auto& out, std::size_t n,
+                   Direction direction, int expected, int expected_const) {
+    SCOPED_TRACE(::testing::Message() << "n = " << n);
+    std::optional<std::size_t> n_opt;
+    if (n > 0) n_opt = n;
+    KokkosFFT::Plan plan(exec, in, out, direction, axis, n_opt);
+    EXPECT_EQ(count_allocations_in_execute(plan, in, out), expected);
+
+    auto in_const = as_input<true>(in);
+    KokkosFFT::Plan plan_const(exec, in_const, out, direction, axis, n_opt);
+    EXPECT_EQ(count_allocations_in_execute(plan_const, in_const, out),
+              expected_const);
+  };
+
+  const std::size_t len = extents.at(axis);
+  auto extents_with     = [&](int offset) {
+    return modified_extents(extents, axes, std::array<int, 1>{offset});
+  };
+
+  // C2C: without transpose nor crop/pad, a const input is copied into out
+  auto c  = make_complex("c", extents);
+  auto c2 = make_complex("c2", extents);
+  check(c, c2, 0, Direction::forward, transpose, transpose);
+  // C2C with crop/pad: one buffer for the crop/pad (merged into the
+  // transpose)
+  auto c_crop = make_complex("c_crop", extents_with(-1));
+  auto c_pad  = make_complex("c_pad", extents_with(2));
+  check(c, c_crop, len - 1, Direction::forward, 1, 1);
+  check(c, c_pad, len + 2, Direction::forward, 1, 1);
+
+  // R2C: without transpose nor crop/pad, a const input is copied into out
+  auto r  = make_real("r", extents);
+  auto rc = make_complex("rc", r2c_extents(extents, axes));
+  check(r, rc, 0, Direction::forward, transpose, transpose);
+  auto rc_crop = make_complex("rc_crop", r2c_extents(extents_with(-2), axes));
+  check(r, rc_crop, len - 2, Direction::forward, 1, 1);
+
+  // C2R: a const input needs a buffer, since out is too small for the FFT
+  check(rc, r, 0, Direction::backward, transpose, 1);
+  auto r_pad = make_real("r_pad", extents_with(2));
+  check(rc, r_pad, len + 2, Direction::backward, 1, 1);
+
+  // In-place: one buffer with transpose
+  KokkosFFT::Plan plan_inplace(exec, c, c, Direction::forward, axis);
+  EXPECT_EQ(count_allocations_in_execute(plan_inplace, c, c), transpose);
+}
+
+/// \brief check_buffer_allocations for every axis of a View of rank Rank
+template <typename T, typename LayoutType, std::size_t Rank>
+void test_buffer_allocations_on_all_axes(
+    const std::array<std::size_t, Rank>& extents) {
+  for (int axis = 0; axis < static_cast<int>(Rank); axis++) {
+    check_buffer_allocations<T, LayoutType>(extents, axis);
+  }
+}
+
 }  // namespace
 
 TYPED_TEST_SUITE(ExecutionSpaceType, execution_spaces);
@@ -374,4 +604,27 @@ TYPED_TEST(Plans1D, 1DFFT_1DView_overlap) {
   using layout_type = typename TestFixture::layout_type;
 
   test_plan_1dfft_1dview_overlap<float_type, layout_type>();
+}
+
+// Tests for Plans of const input Views
+TYPED_TEST(Plans1D, 1DFFT_2DView_const) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  test_const_input_on_all_axes<float_type, layout_type, 1, 2>({4, 6});
+}
+
+TYPED_TEST(Plans2D, 2DFFT_2DView_const) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  test_const_input_on_all_axes<float_type, layout_type, 2, 2>({4, 6});
+}
+
+// Tests for the number of buffers allocated by the execution of a Plan
+TYPED_TEST(Plans1D, 1DFFT_batched_3DView_buffers) {
+  using float_type  = typename TestFixture::float_type;
+  using layout_type = typename TestFixture::layout_type;
+
+  test_buffer_allocations_on_all_axes<float_type, layout_type, 3>({4, 5, 6});
 }
