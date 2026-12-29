@@ -18,7 +18,11 @@ KokkosFFT::Plan
 
 .. note::
 
-   The FFT library may overwrite the input of a transform, e.g. for complex-to-real transforms, so a non-const input View may be modified by ``execute``. A Plan created with an input View of const values performs the FFT on a copy of the input, which is left unchanged; an in-place Plan with a const input throws a ``std::runtime_error``. See :doc:`Const input<../../intro/using>` for the memory used by the copy.
+   The FFT library may overwrite the input of a transform, e.g. for complex-to-real transforms, so a non-const input View may be modified by ``execute``.
+   If the input must stay unchanged, create the Plan with an input View of const values: the FFT is then performed on a copy of the input, which ensures that the input View is not modified.
+   This may not be optimal in terms of memory consumption and performance, since the copy may need an additional pass over the data and an additional buffer.
+   Const input View is not accepted for in-place transform (it throws a ``std::runtime_error``).
+   See :doc:`Const input<../../intro/using>` for the cases where the copy costs memory.
 
 Examples
 ========
