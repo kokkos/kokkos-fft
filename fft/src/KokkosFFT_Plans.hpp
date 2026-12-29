@@ -62,10 +62,10 @@ namespace KokkosFFT {
 /// created. If there are inconsistency in input and output views, the
 /// compilation would fail.
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the FFT
-/// \tparam OutViewType: Output View type for the FFT
-/// \tparam DIM: The dimensionality of the FFT
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the FFT
+/// \tparam OutViewType Output View type for the FFT
+/// \tparam DIM The dimensionality of the FFT
 template <typename ExecutionSpace, typename InViewType, typename OutViewType,
           std::size_t DIM = 1>
 class Plan {
@@ -441,9 +441,9 @@ class Plan {
   ///
   /// \tparam CallbackSymbol The type of the callback symbol
   /// \tparam CallbackParamsType The type of the caller-provided params
-  /// \param d_callback_symbol The __device__ global holding the callback
+  /// \param[in] d_callback_symbol The __device__ global holding the callback
   /// function pointer
-  /// \param params The callback parameters, copied into a device allocation
+  /// \param[in] params The callback parameters, copied into a device allocation
   /// owned by the plan
   template <typename CallbackSymbol, typename CallbackParamsType>
   void set_callback(const CallbackSymbol& d_callback_symbol,

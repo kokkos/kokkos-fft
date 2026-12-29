@@ -23,14 +23,15 @@ namespace KokkosFFT {
 /// \brief Execute FFT given by the Plan on input and output Views with
 /// normalization
 ///
-/// \tparam PlanType: KokkosFFT Plan type
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam PlanType KokkosFFT Plan type
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param plan [in] KokkosFFT Plan to be executed
-/// \param in [in] Input data
-/// \param out [out] Output data
-/// \param norm [in] How the normalization is applied (default, backward)
+/// \param[in] plan KokkosFFT Plan to be executed
+/// \param[in] in Input data, which may be modified unless its value type is
+/// const
+/// \param[out] out Output data
+/// \param[in] norm How the normalization is applied (default, backward)
 template <typename PlanType, typename InViewType, typename OutViewType>
 void execute(
     const PlanType& plan, const InViewType& in, const OutViewType& out,
@@ -40,16 +41,16 @@ void execute(
 
 /// \brief One dimensional FFT in forward direction
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (real or complex)
-/// \param out [out] Output data (complex)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axis [in] Axis over which FFT is performed (default, -1)
-/// \param n [in] Length of the transformed axis of the output (default,
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (real or complex)
+/// \param[out] out Output data (complex)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axis Axis over which FFT is performed (default, -1)
+/// \param[in] n Length of the transformed axis of the output (default,
 /// nullopt)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void fft(const ExecutionSpace& exec_space, const InViewType& in,
@@ -97,16 +98,16 @@ void fft(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief One dimensional FFT in backward direction
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (complex)
-/// \param out [out] Output data (complex)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axis [in] Axis over which FFT is performed (default, -1)
-/// \param n [in] Length of the transformed axis of the output (default,
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (complex)
+/// \param[out] out Output data (complex)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axis Axis over which FFT is performed (default, -1)
+/// \param[in] n Length of the transformed axis of the output (default,
 /// nullopt)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void ifft(const ExecutionSpace& exec_space, const InViewType& in,
@@ -130,16 +131,16 @@ void ifft(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief One dimensional FFT for real input
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (real)
-/// \param out [out] Output data (complex)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axis [in] Axis over which FFT is performed (default, -1)
-/// \param n [in] Length of the transformed axis of the output (default,
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (real)
+/// \param[out] out Output data (complex)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axis Axis over which FFT is performed (default, -1)
+/// \param[in] n Length of the transformed axis of the output (default,
 /// nullopt)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void rfft(const ExecutionSpace& exec_space, const InViewType& in,
@@ -171,16 +172,16 @@ void rfft(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief Inverse of rfft
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (complex)
-/// \param out [out] Output data (real)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axis [in] Axis over which FFT is performed (default, -1)
-/// \param n [in] Length of the transformed axis of the output (default,
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (complex)
+/// \param[out] out Output data (real)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axis Axis over which FFT is performed (default, -1)
+/// \param[in] n Length of the transformed axis of the output (default,
 /// nullopt)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void irfft(const ExecutionSpace& exec_space, const InViewType& in,
@@ -212,9 +213,9 @@ void irfft(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief One dimensional FFT of a signal that has Hermitian symmetry
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
 /// \param[in] exec_space Kokkos execution space
 /// \param[in,out] in Input data (real or complex)
@@ -301,16 +302,16 @@ void hfft(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief Inverse of hfft
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (real)
-/// \param out [out] Output data (complex)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axis [in] Axis over which FFT is performed (default, -1)
-/// \param n [in] Length of the transformed axis of the output (default,
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (real)
+/// \param[out] out Output data (complex)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axis Axis over which FFT is performed (default, -1)
+/// \param[in] n Length of the transformed axis of the output (default,
 /// nullopt)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void ihfft(const ExecutionSpace& exec_space, const InViewType& in,
@@ -349,16 +350,16 @@ void ihfft(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief Two dimensional FFT in forward direction
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (real or complex)
-/// \param out [out] Output data (complex)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axes [in] Axes over which FFT is performed (default, {-2, -1})
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (real or complex)
+/// \param[out] out Output data (complex)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axes Axes over which FFT is performed (default, {-2, -1})
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void fft2(const ExecutionSpace& exec_space, const InViewType& in,
           const OutViewType& out,
@@ -405,16 +406,16 @@ void fft2(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief Two dimensional FFT in backward direction
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (complex)
-/// \param out [out] Output data (complex)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axes [in] Axes over which FFT is performed (default, {-2, -1})
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (complex)
+/// \param[out] out Output data (complex)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axes Axes over which FFT is performed (default, {-2, -1})
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void ifft2(const ExecutionSpace& exec_space, const InViewType& in,
            const OutViewType& out,
@@ -437,16 +438,16 @@ void ifft2(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief Two dimensional FFT for real input
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (real)
-/// \param out [out] Output data (complex)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axes [in] Axes over which FFT is performed (default, {-2, -1})
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (real)
+/// \param[out] out Output data (complex)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axes Axes over which FFT is performed (default, {-2, -1})
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void rfft2(const ExecutionSpace& exec_space, const InViewType& in,
            const OutViewType& out,
@@ -477,16 +478,16 @@ void rfft2(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief Inverse of rfft2
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (complex)
-/// \param out [out] Output data (real)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param axes [in] Axes over which FFT is performed (default, {-2, -1})
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (complex)
+/// \param[out] out Output data (real)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] axes Axes over which FFT is performed (default, {-2, -1})
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 void irfft2(const ExecutionSpace& exec_space, const InViewType& in,
             const OutViewType& out,
@@ -519,17 +520,17 @@ void irfft2(const ExecutionSpace& exec_space, const InViewType& in,
 
 /// \brief N-dimensional FFT in forward direction
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
-/// \tparam DIM: The dimensionality of the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
+/// \tparam DIM The dimensionality of the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (real or complex)
-/// \param out [out] Output data (complex)
-/// \param axes [in] Axes over which FFT is performed (default, all axes)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (real or complex)
+/// \param[out] out Output data (complex)
+/// \param[in] axes Axes over which FFT is performed (default, all axes)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 #if defined(DOXY)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType,
           std::size_t DIM>
@@ -588,17 +589,17 @@ void fftn(
 
 /// \brief Inverse of fftn
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
-/// \tparam DIM: The dimensionality of the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
+/// \tparam DIM The dimensionality of the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (complex)
-/// \param out [out] Output data (complex)
-/// \param axes [in] Axes over which FFT is performed (default, all axes)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (complex)
+/// \param[out] out Output data (complex)
+/// \param[in] axes Axes over which FFT is performed (default, all axes)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 #if defined(DOXY)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType,
           std::size_t DIM>
@@ -634,17 +635,17 @@ void ifftn(
 
 /// \brief N-dimensional FFT for real input
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
-/// \tparam DIM: The dimensionality of the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
+/// \tparam DIM The dimensionality of the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (real)
-/// \param out [out] Output data (complex)
-/// \param axes [in] Axes over which FFT is performed (default, all axes)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (real)
+/// \param[out] out Output data (complex)
+/// \param[in] axes Axes over which FFT is performed (default, all axes)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 #if defined(DOXY)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType,
           std::size_t DIM>
@@ -688,17 +689,17 @@ void rfftn(
 
 /// \brief Inverse of rfftn
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the fft
-/// \tparam OutViewType: Output View type for the fft
-/// \tparam DIM: The dimensionality of the fft
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the fft
+/// \tparam OutViewType Output View type for the fft
+/// \tparam DIM The dimensionality of the fft
 ///
-/// \param exec_space [in] Kokkos execution space
-/// \param in [in] Input data (complex)
-/// \param out [out] Output data (real)
-/// \param axes [in] Axes over which FFT is performed (default, all axes)
-/// \param norm [in] How the normalization is applied (default, backward)
-/// \param s [in] Shape of the transformed axis of the output (default, {})
+/// \param[in] exec_space Kokkos execution space
+/// \param[in] in Input data (complex)
+/// \param[out] out Output data (real)
+/// \param[in] axes Axes over which FFT is performed (default, all axes)
+/// \param[in] norm How the normalization is applied (default, backward)
+/// \param[in] s Shape of the transformed axis of the output (default, {})
 #if defined(DOXY)
 template <typename ExecutionSpace, typename InViewType, typename OutViewType,
           std::size_t DIM>
