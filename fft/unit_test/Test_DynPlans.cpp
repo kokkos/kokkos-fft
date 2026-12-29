@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstddef>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <gtest/gtest.h>
 #include <Kokkos_Core.hpp>
@@ -60,12 +61,13 @@ struct TestDynPlans : public ::testing::Test {
 template <typename T>
 struct TestGetWorkSpaceSize : public TestDynPlans<T> {};
 
-/// \brief Runs check.template operator()<Rank>() for every Rank in
-/// [FFT_DIM, 8], the ranks of the Views of an FFT_DIM-dimensional DynPlan
+/// \brief Calls check(std::integral_constant<std::size_t, Rank>{}) for every
+/// Rank in [FFT_DIM, 8], the ranks of the Views of an FFT_DIM-dimensional
+/// DynPlan. Rank is passed as an argument so that check can deduce it.
 template <std::size_t FFT_DIM, typename F>
 void for_each_rank(F&& check) {
   [&]<std::size_t... Is>(std::index_sequence<Is...>) {
-    (check.template operator()<FFT_DIM + Is>(), ...);
+    (check(std::integral_constant<std::size_t, FFT_DIM + Is>{}), ...);
   }(std::make_index_sequence<9 - FFT_DIM>{});
 }
 
@@ -345,27 +347,30 @@ TYPED_TEST(TestGetWorkSpaceSize, FFT1D) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<1>([]<std::size_t Rank>() {
-    test_get_required_workspace_size<float_type, layout_type, Rank, 1>();
-  });
+  for_each_rank<1>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_get_required_workspace_size<float_type, layout_type, Rank, 1>();
+      });
 }
 
 TYPED_TEST(TestGetWorkSpaceSize, FFT2D) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<2>([]<std::size_t Rank>() {
-    test_get_required_workspace_size<float_type, layout_type, Rank, 2>();
-  });
+  for_each_rank<2>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_get_required_workspace_size<float_type, layout_type, Rank, 2>();
+      });
 }
 
 TYPED_TEST(TestGetWorkSpaceSize, FFT3D) {
   using float_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<3>([]<std::size_t Rank>() {
-    test_get_required_workspace_size<float_type, layout_type, Rank, 3>();
-  });
+  for_each_rank<3>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_get_required_workspace_size<float_type, layout_type, Rank, 3>();
+      });
 }
 
 // Tests for DynPlans on Views of rank FFT_DIM to 8
@@ -373,54 +378,60 @@ TYPED_TEST(TestDynPlans, FFT1D_R2C) {
   using value_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<1>([]<std::size_t Rank>() {
-    test_dynplan<value_type, layout_type, Rank, 1>();
-  });
+  for_each_rank<1>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_dynplan<value_type, layout_type, Rank, 1>();
+      });
 }
 
 TYPED_TEST(TestDynPlans, FFT1D_C2C) {
   using value_type  = typename TestFixture::complex_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<1>([]<std::size_t Rank>() {
-    test_dynplan<value_type, layout_type, Rank, 1>();
-  });
+  for_each_rank<1>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_dynplan<value_type, layout_type, Rank, 1>();
+      });
 }
 
 TYPED_TEST(TestDynPlans, FFT2D_R2C) {
   using value_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<2>([]<std::size_t Rank>() {
-    test_dynplan<value_type, layout_type, Rank, 2>();
-  });
+  for_each_rank<2>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_dynplan<value_type, layout_type, Rank, 2>();
+      });
 }
 
 TYPED_TEST(TestDynPlans, FFT2D_C2C) {
   using value_type  = typename TestFixture::complex_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<2>([]<std::size_t Rank>() {
-    test_dynplan<value_type, layout_type, Rank, 2>();
-  });
+  for_each_rank<2>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_dynplan<value_type, layout_type, Rank, 2>();
+      });
 }
 
 TYPED_TEST(TestDynPlans, FFT3D_R2C) {
   using value_type  = typename TestFixture::float_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<3>([]<std::size_t Rank>() {
-    test_dynplan<value_type, layout_type, Rank, 3>();
-  });
+  for_each_rank<3>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_dynplan<value_type, layout_type, Rank, 3>();
+      });
 }
 
 TYPED_TEST(TestDynPlans, FFT3D_C2C) {
   using value_type  = typename TestFixture::complex_type;
   using layout_type = typename TestFixture::layout_type;
 
-  for_each_rank<3>([]<std::size_t Rank>() {
-    test_dynplan<value_type, layout_type, Rank, 3>();
-  });
+  for_each_rank<3>(
+      []<std::size_t Rank>(std::integral_constant<std::size_t, Rank>) {
+        test_dynplan<value_type, layout_type, Rank, 3>();
+      });
 }
 
 // Tests for DynPlans on overlapping input/output Views
