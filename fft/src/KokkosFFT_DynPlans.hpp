@@ -12,12 +12,18 @@
 #define KOKKOSFFT_DYNPLANS_HPP
 
 #include <algorithm>
+#include <cstddef>
+#include <initializer_list>
+#include <memory>
+#include <type_traits>
+#include <vector>
 
 #include <Kokkos_Core.hpp>
 
-#include "KokkosFFT_default_types.hpp"
+#include "KokkosFFT_Asserts.hpp"
 #include "KokkosFFT_CheckConditions.hpp"
-#include "KokkosFFT_Convert_Types.hpp"
+#include "KokkosFFT_Common_Types.hpp"
+#include "KokkosFFT_default_types.hpp"
 #include "KokkosFFT_Extents.hpp"
 #include "KokkosFFT_Normalization.hpp"
 #include "KokkosFFT_Traits.hpp"
@@ -57,9 +63,9 @@ namespace KokkosFFT {
 /// and a provided FFT dimension. If there are inconsistency in input and output
 /// views, the compilation will fail.
 ///
-/// \tparam ExecutionSpace: The type of Kokkos execution space
-/// \tparam InViewType: Input View type for the FFT
-/// \tparam OutViewType: Output View type for the FFT
+/// \tparam ExecutionSpace The type of Kokkos execution space
+/// \tparam InViewType Input View type for the FFT
+/// \tparam OutViewType Output View type for the FFT
 template <typename ExecutionSpace, typename InViewType, typename OutViewType>
 class DynPlan {
   static_assert(
@@ -69,6 +75,8 @@ class DynPlan {
       (KokkosFFT::Impl::are_operatable_views_v<ExecutionSpace, InViewType,
                                                OutViewType>),
       "DynPlan");
+  static_assert(!std::is_const_v<typename OutViewType::value_type>,
+                "DynPlan: the value type of OutViewType must not be const");
 
   //! The type of Kokkos execution pace
   using execSpace = ExecutionSpace;
@@ -120,7 +128,7 @@ class DynPlan {
  public:
   /// \brief Constructor for multidimensional FFT
   ///
-  /// \param[in] exec_space  Kokkos execution space for this plan
+  /// \param[in] exec_space Kokkos execution space for this plan
   /// \param[in] in Input data
   /// \param[in] out Output data
   /// \param[in] direction Direction of FFT (forward/backward)
@@ -169,8 +177,11 @@ class DynPlan {
   DynPlan(DynPlan&&)                 = delete;
 
   /// \brief Return the workspace size to be allocated in ScalarType
+  ///
   /// We allocate the buffer using Kokkos::View<ScalarType*>
-  /// \return the workspace size to be allocated in ScalarType
+  ///
+  /// \param[in] byte The size of ScalarType in bytes
+  /// \return The workspace size to be allocated in ScalarType
   std::size_t workspace_size(std::size_t byte) const noexcept {
     return (m_plan->workspace_size() + byte - 1) / byte;
   }
@@ -215,8 +226,8 @@ class DynPlan {
   }
 
   /// \brief Sanity check of the plan used to call FFT interface with
-  ///        pre-defined FFT plan. This raises an error if there is an
-  ///        inconsistency between FFT function and plan
+  /// pre-defined FFT plan. This raises an error if there is an
+  /// inconsistency between FFT function and plan
   ///
   /// \param[in] in Input data
   /// \param[in] out Output data
@@ -246,12 +257,13 @@ class DynPlan {
 };
 
 /// \brief Returns the minimum size needed to fit any workspace from plans.
-/// \tparam ScalarType The scalar type used to allocate the workspace buffer.
+///
+/// \tparam ScalarType The scalar type used to allocate the workspace buffer
 /// \tparam DynPlans The types of dynamic plans
 ///
-/// \param[in] plans the plans whose workspace we are considering.
-/// \returns the minimum size in bytes needed to fit any of the workspace from
-/// plans.
+/// \param[in] plans The plans whose workspace we are considering
+/// \return The minimum size in elements of ScalarType needed to fit any of
+/// the workspaces of plans
 template <typename ScalarType, class... DynPlans>
 std::size_t compute_required_workspace_size(const DynPlans&... plans) {
   return std::max({plans.workspace_size(sizeof(ScalarType))...});
